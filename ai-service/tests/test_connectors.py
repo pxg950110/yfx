@@ -204,3 +204,83 @@ def test_watch_folder_scanner_nonexistent_and_filtering(tmp_path):
     items = valid_scanner.scan()
     assert len(items) == 1
     assert "高血压健康宣教内容" in items[0].raw_content
+
+
+def test_html_cleaning_removes_scripts_and_styles():
+    html_content = """
+    <html>
+      <head>
+        <title>Hypertension Guide</title>
+        <style type="text/css">
+          body { color: red; }
+          .hidden-alert { display: none; }
+        </style>
+      </head>
+      <body>
+        <script>
+          const token = "xss_injection_token_12345";
+          console.log(token);
+        </script>
+        <h1>Target Blood Pressure</h1>
+        <p>Maintain BP &lt; 130/80 mmHg.</p>
+        <script type="text/javascript">
+          alert("malicious script");
+        </script>
+      </body>
+    </html>
+    """
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=html_content, headers={"content-type": "text/html"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    importer = UrlImporter(http_client=client)
+    item = importer.fetch_url("https://example.org/guide.html", disease_code="HTN")
+
+    assert "Target Blood Pressure" in item.raw_content
+    assert "Maintain BP < 130/80 mmHg." in item.raw_content
+    assert "xss_injection_token" not in item.raw_content
+    assert "color: red" not in item.raw_content
+    assert "display: none" not in item.raw_content
+    assert "malicious script" not in item.raw_content
+
+
+def test_url_importer_pdf_with_query_params():
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz
+
+    pdf_doc = fitz.open()
+    page = pdf_doc.new_page()
+    page.insert_text((72, 72), "Query Param PDF Guideline\nTarget HbA1c < 7.0%")
+    pdf_bytes = pdf_doc.tobytes()
+    pdf_doc.close()
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        # Note: generic content-type, relies on url path ending in .pdf despite query parameters
+        return httpx.Response(200, content=pdf_bytes, headers={"content-type": "application/octet-stream"})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    importer = UrlImporter(http_client=client)
+    item = importer.fetch_url(
+        "https://example.org/downloads/guideline.pdf?download=true&auth=token123",
+        disease_code="T2DM",
+        authority_tier=1,
+    )
+    assert item.doc_type == "GUIDELINE"
+    assert "Target HbA1c < 7.0%" in item.raw_content
+
+
+def test_watch_folder_scanner_skips_corrupted_file(tmp_path):
+    # Corrupt PDF file with invalid binary data
+    (tmp_path / "corrupt.pdf").write_bytes(b"BROKEN_NOT_A_REAL_PDF_DATA_HERE")
+    # Valid markdown file
+    (tmp_path / "valid.md").write_text("# 规范指南\n成人高血压防治规范。", encoding="utf-8")
+
+    scanner = WatchFolderScanner(tmp_path)
+    items = scanner.scan()
+    assert len(items) == 1
+    assert items[0].title == "规范指南"
+    assert "成人高血压防治规范" in items[0].raw_content
+

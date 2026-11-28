@@ -20,6 +20,17 @@ from app.knowledge.parser import parse_bytes
 logger = logging.getLogger(__name__)
 
 
+def _clean_html(html_text: str) -> str:
+    """清洗 HTML 文本，剔除 script、style 标签块及其内容，并去除多余标签与空格。"""
+    if not html_text:
+        return ""
+    text = re.sub(r"<script[^>]*>.*?</script>", " ", html_text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"<style[^>]*>.*?</style>", " ", text, flags=re.DOTALL | re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = unescape(text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 @dataclass(frozen=True)
 class FetchedKnowledgeItem:
     """外部或本地抓取获取的标准知识条目数据模型。
@@ -266,7 +277,7 @@ class RssWebWatcher:
                 or entry.findtext("{http://www.w3.org/2005/Atom}content")
                 or ""
             )
-            desc = re.sub(r"<[^>]+>", " ", unescape(desc_raw)).strip()
+            desc = _clean_html(desc_raw)
 
             items.append(
                 FetchedKnowledgeItem(
@@ -401,7 +412,7 @@ class UrlImporter:
         resp.raise_for_status()
 
         ctype = resp.headers.get("content-type", "").lower()
-        if "pdf" in ctype or url.lower().endswith(".pdf"):
+        if "pdf" in ctype or parsed_url.path.lower().endswith(".pdf"):
             parsed_doc = parse_bytes("imported.pdf", resp.content)
             return FetchedKnowledgeItem(
                 title=parsed_doc.title,
@@ -416,8 +427,7 @@ class UrlImporter:
 
         title_match = re.search(r"<title[^>]*>(.*?)</title>", resp.text, re.IGNORECASE | re.DOTALL)
         title = unescape(title_match.group(1)).strip() if title_match else f"{disease_code} Guideline"
-        text = re.sub(r"<[^>]+>", " ", unescape(resp.text))
-        text = re.sub(r"\s+", " ", text).strip()
+        text = _clean_html(resp.text)
 
         return FetchedKnowledgeItem(
             title=title,
@@ -459,17 +469,21 @@ class WatchFolderScanner:
         results: list[FetchedKnowledgeItem] = []
         for path in sorted(self._folder.iterdir()):
             if path.is_file() and path.suffix.lower() in self.SUPPORTED_EXTS:
-                parsed = parse_bytes(path.name, path.read_bytes())
-                results.append(
-                    FetchedKnowledgeItem(
-                        title=parsed.title,
-                        raw_content=parsed.raw_content,
-                        source_type="WATCH_FOLDER",
-                        doc_type="GUIDELINE",
-                        authority_tier=1,
-                        evidence_level="A",
-                        publish_year=2026,
-                        source_url=str(path),
+                try:
+                    parsed = parse_bytes(path.name, path.read_bytes())
+                    results.append(
+                        FetchedKnowledgeItem(
+                            title=parsed.title,
+                            raw_content=parsed.raw_content,
+                            source_type="WATCH_FOLDER",
+                            doc_type="GUIDELINE",
+                            authority_tier=1,
+                            evidence_level="A",
+                            publish_year=2026,
+                            source_url=str(path),
+                        )
                     )
-                )
+                except Exception as exc:
+                    logger.warning("Failed to parse file in watch folder %s: %s", path, exc)
+                    continue
         return results
