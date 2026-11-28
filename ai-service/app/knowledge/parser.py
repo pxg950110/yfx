@@ -48,6 +48,11 @@ class ParsedDocument:
     raw_text: str
     content_hash: str
 
+    @property
+    def raw_content(self) -> str:
+        """原始提取文本内容的别名，兼容 raw_content 访问。"""
+        return self.raw_text
+
 
 def compute_sha256(text: str) -> str:
     """计算输入字符串的 SHA-256 哈希值。
