@@ -1,0 +1,41 @@
+package com.yfx.clinical.repository;
+
+import com.yfx.clinical.entity.MetricRecord;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * 专病标准临床指标记录数据访问仓库。
+ */
+public interface MetricRecordRepository extends JpaRepository<MetricRecord, Long> {
+
+    /**
+     * 根据业务去重键查询指标记录。
+     *
+     * @param dedupKey 业务去重键
+     * @return 匹配的指标记录 Optional 包装
+     */
+    Optional<MetricRecord> findByDedupKey(String dedupKey);
+
+    /**
+     * 根据患者 ID、专病 ID 及时间下限查询指标记录列表，按测量时间升序排序。
+     *
+     * @param patientId 患者 ID
+     * @param diseaseId 专病模板 ID
+     * @param after 测量时间下限
+     * @return 按测量时间升序排列的指标记录列表
+     */
+    List<MetricRecord> findByPatientIdAndDiseaseIdAndMeasuredAtAfterOrderByMeasuredAtAsc(
+            Long patientId, Long diseaseId, LocalDateTime after);
+
+    /**
+     * 根据患者 ID 查询所有指标记录，按测量时间降序排序。
+     *
+     * @param patientId 患者 ID
+     * @return 匹配的指标记录列表
+     */
+    List<MetricRecord> findByPatientIdOrderByMeasuredAtDesc(Long patientId);
+}
