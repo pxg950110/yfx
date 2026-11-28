@@ -100,6 +100,14 @@ class InternalClinicalControllerTest {
                 .andExpect(jsonPath("$.gender").value("M"))
                 .andExpect(jsonPath("$.ageGroup").isNotEmpty());
 
+        // 验证 getDeidentifiedSummary 的审计日志成功落库
+        List<InternalAccessAudit> docAudits = auditRepository.findByActorId("DOC-1");
+        assertThat(docAudits).isNotEmpty();
+        InternalAccessAudit summaryAudit = docAudits.get(0);
+        assertThat(summaryAudit.getActorRole()).isEqualTo("DOCTOR");
+        assertThat(summaryAudit.getTargetPatientId()).isEqualTo(p1.getId());
+        assertThat(summaryAudit.getEndpoint()).contains("/internal/v1/patients/");
+
         // 7. Patient accessing own summary -> 200
         mockMvc.perform(get("/internal/v1/patients/" + p1.getPatientPseudoId() + "/summary")
                         .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
@@ -136,6 +144,14 @@ class InternalClinicalControllerTest {
                 .andExpect(jsonPath("$.patientId").value(patient.getId()))
                 .andExpect(jsonPath("$.draftType").value("DIET"))
                 .andExpect(jsonPath("$.status").value("DRAFT"));
+
+        // 验证 createDraft 的审计日志包含正确的 target_patient_id
+        List<InternalAccessAudit> draftAudits = auditRepository.findByActorId("DOC-99");
+        assertThat(draftAudits).isNotEmpty();
+        InternalAccessAudit draftAudit = draftAudits.get(0);
+        assertThat(draftAudit.getActorRole()).isEqualTo("DOCTOR");
+        assertThat(draftAudit.getTargetPatientId()).isEqualTo(patient.getId());
+        assertThat(draftAudit.getEndpoint()).isEqualTo("/internal/v1/interventions/drafts");
 
         // 2. 系统角色成功创建干预草稿
         mockMvc.perform(post("/internal/v1/interventions/drafts")
@@ -190,5 +206,61 @@ class InternalClinicalControllerTest {
         // 7. 验证审计日志记录
         List<InternalAccessAudit> audits = auditRepository.findByActorId("SYS-AGENT");
         assertThat(audits).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("测试 PATIENT 与 RESEARCHER 角色禁止访问待处理事件与富化接口 (403 Forbidden)")
+    void testPatientAndResearcherRoleRestrictionsOnInternalEndpoints() throws Exception {
+        var patient = enrollmentService.createPatient("P-INT-RESTRICT", "孙八", "M", LocalDate.of(1982, 10, 10), "13612345678", "{}");
+
+        // 1. PATIENT 角色访问 /internal/v1/raw-events/pending -> 403
+        mockMvc.perform(get("/internal/v1/raw-events/pending")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, String.valueOf(patient.getId())))
+                .andExpect(status().isForbidden());
+
+        // 2. RESEARCHER 角色访问 /internal/v1/raw-events/pending -> 403
+        mockMvc.perform(get("/internal/v1/raw-events/pending")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-002"))
+                .andExpect(status().isForbidden());
+
+        // 3. PATIENT 角色调用 /internal/v1/enrichment/commit -> 403
+        mockMvc.perform(post("/internal/v1/enrichment/commit")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, String.valueOf(patient.getId()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patientId\":" + patient.getId() + ",\"diseaseCode\":\"T2DM\",\"externalCode\":\"GLU\",\"sourceUnit\":\"mmol/L\",\"value\":6.0}"))
+                .andExpect(status().isForbidden());
+
+        // 4. RESEARCHER 角色调用 /internal/v1/enrichment/commit -> 403
+        mockMvc.perform(post("/internal/v1/enrichment/commit")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-002")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patientId\":" + patient.getId() + ",\"diseaseCode\":\"T2DM\",\"externalCode\":\"GLU\",\"sourceUnit\":\"mmol/L\",\"value\":6.0}"))
+                .andExpect(status().isForbidden());
+
+        // 5. PATIENT 角色调用 /internal/v1/enrichment/flag -> 403
+        mockMvc.perform(post("/internal/v1/enrichment/flag")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, String.valueOf(patient.getId()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patientId\":" + patient.getId() + ",\"diseaseCode\":\"T2DM\",\"proposedPayloadJson\":\"{}\",\"confidence\":0.5}"))
+                .andExpect(status().isForbidden());
+
+        // 6. RESEARCHER 角色调用 /internal/v1/enrichment/flag -> 403
+        mockMvc.perform(post("/internal/v1/enrichment/flag")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-002")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patientId\":" + patient.getId() + ",\"diseaseCode\":\"T2DM\",\"proposedPayloadJson\":\"{}\",\"confidence\":0.5}"))
+                .andExpect(status().isForbidden());
     }
 }
