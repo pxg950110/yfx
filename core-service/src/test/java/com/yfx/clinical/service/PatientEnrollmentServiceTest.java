@@ -94,6 +94,46 @@ class PatientEnrollmentServiceTest {
     }
 
     @Test
+    @DisplayName("直接入组不存在的患者抛出非法参数异常")
+    void enrollDirectThrowsExceptionWhenPatientNotFound() {
+        assertThatThrownBy(() -> enrollmentService.enrollDirect(888888L, "T2DM", "DOC-1", "{}"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Patient not found");
+    }
+
+    @Test
+    @DisplayName("直接入组对已有候选人记录就地激活并更新医生与目标")
+    void enrollDirectTransitionsCandidateToActiveWithNewTargets() {
+        PatientProfile patient = enrollmentService.createPatient(
+                "P-2026-007", "周候选", "F", LocalDate.of(1983, 12, 1), "133****7777", "{}");
+
+        List<PatientEnrollment> candidates = enrollmentService.screenCandidateByIcd10(patient.getId(), "E11.9", "DOC-SCREEN");
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.get(0).getScreeningStatus()).isEqualTo("CANDIDATE");
+
+        PatientEnrollment active = enrollmentService.enrollDirect(
+                patient.getId(), "T2DM", "DOC-DIRECT", "{\"hba1c_max\":6.5}");
+        assertThat(active.getId()).isEqualTo(candidates.get(0).getId());
+        assertThat(active.getScreeningStatus()).isEqualTo("ACTIVE");
+        assertThat(active.getDoctorId()).isEqualTo("DOC-DIRECT");
+        assertThat(active.getCustomTargetsJson()).contains("6.5");
+    }
+
+    @Test
+    @DisplayName("查询所有患者与候选人服务方法正常返回")
+    void listAllPatientsAndListCandidatesReturnData() {
+        PatientProfile patient = enrollmentService.createPatient(
+                "P-2026-008", "吴列表", "M", LocalDate.of(1992, 4, 10), "132****8888", "{}");
+        enrollmentService.screenCandidateByIcd10(patient.getId(), "E11.9", "DOC-LIST");
+
+        List<PatientProfile> allPatients = enrollmentService.listAllPatients();
+        assertThat(allPatients).isNotEmpty();
+
+        List<PatientEnrollment> candidates = enrollmentService.listCandidates();
+        assertThat(candidates).isNotEmpty();
+    }
+
+    @Test
     @DisplayName("直接入组不存在的疾病编码抛出非法参数异常")
     void enrollDirectThrowsExceptionWhenDiseaseNotFound() {
         PatientProfile patient = enrollmentService.createPatient(

@@ -104,6 +104,18 @@ class PatientControllerTest {
     }
 
     @Test
+    @DisplayName("直接入组不存在的患者 ID 返回 400")
+    void enrollPatientReturns400WhenPatientNotFound() throws Exception {
+        EnrollPatientRequest request = new EnrollPatientRequest("T2DM", "DOC-88", "{}");
+
+        mockMvc.perform(post("/api/clinical/v1/patients/{patientId}/enroll", 999999L)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error", startsWith("Patient not found")));
+    }
+
+    @Test
     @DisplayName("直接入组不存在的专病编码返回 400")
     void enrollPatientReturns400WhenDiseaseNotFound() throws Exception {
         PatientProfile patient = enrollmentService.createPatient(

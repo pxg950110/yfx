@@ -47,6 +47,20 @@ public interface PatientEnrollmentService {
     PatientEnrollment enrollDirect(Long patientId, String diseaseCode, String doctorId, String customTargetsJson);
 
     /**
+     * 获取全院患者基础档案列表。
+     *
+     * @return 患者档案列表
+     */
+    List<PatientProfile> listAllPatients();
+
+    /**
+     * 获取待医生确认的专病候选入组记录列表。
+     *
+     * @return 候选入组记录列表
+     */
+    List<PatientEnrollment> listCandidates();
+
+    /**
      * 医生确认候选入组记录为正式纳管状态（ACTIVE），并可覆盖设定个性化控制目标。
      *
      * @param enrollmentId 入组记录 ID

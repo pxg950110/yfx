@@ -16,6 +16,11 @@ import java.time.LocalDateTime;
 @Table(name = "disease_template", schema = "clinical")
 public class DiseaseTemplate {
 
+    /**
+     * 模板生命周期状态：已启用。
+     */
+    public static final String STATUS_ACTIVE = "ACTIVE";
+
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;

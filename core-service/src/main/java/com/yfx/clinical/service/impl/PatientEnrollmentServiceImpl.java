@@ -77,12 +77,24 @@ public class PatientEnrollmentServiceImpl implements PatientEnrollmentService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public List<PatientProfile> listAllPatients() {
+        return profileRepo.findAll();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PatientEnrollment> listCandidates() {
+        return enrollmentRepo.findByScreeningStatus(PatientEnrollment.STATUS_CANDIDATE);
+    }
+
+    @Override
     @Transactional
     public List<PatientEnrollment> screenCandidateByIcd10(Long patientId, String icd10Code, String doctorId) {
         List<PatientEnrollment> created = new ArrayList<>();
         List<DiseaseTemplate> templates = diseaseRepo.findAll();
         for (DiseaseTemplate dt : templates) {
-            if (!PatientEnrollment.STATUS_ACTIVE.equals(dt.getStatus())) {
+            if (!DiseaseTemplate.STATUS_ACTIVE.equals(dt.getStatus())) {
                 continue;
             }
             if (matchesIcdPrefix(dt.getScreeningRulesJson(), icd10Code)) {
@@ -105,18 +117,31 @@ public class PatientEnrollmentServiceImpl implements PatientEnrollmentService {
     @Override
     @Transactional
     public PatientEnrollment enrollDirect(Long patientId, String diseaseCode, String doctorId, String customTargetsJson) {
+        profileRepo.findById(patientId)
+                .orElseThrow(() -> new IllegalArgumentException("Patient not found: " + patientId));
         DiseaseTemplate dt = diseaseRepo.findByCode(diseaseCode)
                 .orElseThrow(() -> new IllegalArgumentException("Unknown disease: " + diseaseCode));
-        return enrollmentRepo.findByPatientIdAndDiseaseId(patientId, dt.getId())
-                .orElseGet(() -> {
-                    PatientEnrollment pe = new PatientEnrollment();
-                    pe.setPatientId(patientId);
-                    pe.setDiseaseId(dt.getId());
-                    pe.setDoctorId(doctorId);
-                    pe.setScreeningStatus(PatientEnrollment.STATUS_ACTIVE);
-                    pe.setCustomTargetsJson((customTargetsJson == null || customTargetsJson.isBlank()) ? DEFAULT_JSON : customTargetsJson);
-                    return enrollmentRepo.save(pe);
-                });
+        Optional<PatientEnrollment> existingOpt = enrollmentRepo.findByPatientIdAndDiseaseId(patientId, dt.getId());
+        if (existingOpt.isPresent()) {
+            PatientEnrollment existing = existingOpt.get();
+            if (PatientEnrollment.STATUS_CANDIDATE.equals(existing.getScreeningStatus())) {
+                existing.setScreeningStatus(PatientEnrollment.STATUS_ACTIVE);
+                existing.setDoctorId(doctorId);
+                if (customTargetsJson != null && !customTargetsJson.isBlank()) {
+                    existing.setCustomTargetsJson(customTargetsJson);
+                }
+                return enrollmentRepo.save(existing);
+            }
+            return existing;
+        }
+
+        PatientEnrollment pe = new PatientEnrollment();
+        pe.setPatientId(patientId);
+        pe.setDiseaseId(dt.getId());
+        pe.setDoctorId(doctorId);
+        pe.setScreeningStatus(PatientEnrollment.STATUS_ACTIVE);
+        pe.setCustomTargetsJson((customTargetsJson == null || customTargetsJson.isBlank()) ? DEFAULT_JSON : customTargetsJson);
+        return enrollmentRepo.save(pe);
     }
 
     @Override
