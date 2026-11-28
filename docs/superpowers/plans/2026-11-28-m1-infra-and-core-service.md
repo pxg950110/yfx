@@ -1006,14 +1006,16 @@ git commit -m "feat(core): add disease templates and metric normalization servic
 
 ### Task 4: Patient Profile, Screening Candidates & Specialty Enrollment
 
-**Files:**
-- Create: `core-service/src/main/java/com/yfx/clinical/patient/PatientProfile.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/patient/PatientEnrollment.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/patient/PatientProfileRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/patient/PatientEnrollmentRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/patient/PatientEnrollmentService.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/patient/PatientController.java`
-- Test: `core-service/src/test/java/com/yfx/clinical/patient/PatientEnrollmentServiceTest.java`
+**Files (Global MVC Layered Structure + Alibaba Java Guidelines + Chinese Javadoc):**
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/PatientProfile.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/PatientEnrollment.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/PatientProfileRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/PatientEnrollmentRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/service/PatientEnrollmentService.java` (interface)
+- Create: `core-service/src/main/java/com/yfx/clinical/service/impl/PatientEnrollmentServiceImpl.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/dto/CreatePatientRequest.java`, `EnrollPatientRequest.java`, `ConfirmEnrollmentRequest.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/controller/PatientController.java`
+- Test: `core-service/src/test/java/com/yfx/clinical/service/PatientEnrollmentServiceTest.java`, `core-service/src/test/java/com/yfx/clinical/controller/PatientControllerTest.java`
 
 **Interfaces:**
 - Consumes: `DiseaseTemplateRepository.findByCode(String)`
@@ -1365,20 +1367,22 @@ git commit -m "feat(core): add patient profiles, auto-screening candidates, and 
 
 ### Task 5: Raw Ingestion, Enrichment Review Queue, Metric Alerting & Feature Snapshots
 
-**Files:**
-- Create: `core-service/src/main/java/com/yfx/clinical/ingestion/RawClinicalEvent.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/ingestion/EnrichmentReviewItem.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/ingestion/RawClinicalEventRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/ingestion/EnrichmentReviewRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/metric/MetricRecord.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/metric/AlertEvent.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/metric/DiseaseFeatureSnapshot.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/metric/MetricRecordRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/metric/AlertEventRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/metric/DiseaseFeatureSnapshotRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/metric/MetricIngestionService.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/ingestion/IngestionController.java`
-- Test: `core-service/src/test/java/com/yfx/clinical/metric/MetricIngestionServiceTest.java`
+**Files (Global MVC Layered Structure + Alibaba Java Guidelines + Chinese Javadoc):**
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/RawClinicalEvent.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/EnrichmentReviewItem.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/MetricRecord.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/AlertEvent.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/DiseaseFeatureSnapshot.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/RawClinicalEventRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/EnrichmentReviewRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/MetricRecordRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/AlertEventRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/DiseaseFeatureSnapshotRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/service/MetricIngestionService.java` (interface)
+- Create: `core-service/src/main/java/com/yfx/clinical/service/impl/MetricIngestionServiceImpl.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/dto/RawEventRequest.java`, `DirectMetricRequest.java`, `ReviewDecisionRequest.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/controller/IngestionController.java`
+- Test: `core-service/src/test/java/com/yfx/clinical/service/MetricIngestionServiceTest.java`
 
 **Interfaces:**
 - Consumes: `MetricNormalizationService`, `DiseaseTemplateRepository`, `MetricDefinitionRepository`, `PatientProfileRepository`.
@@ -2076,14 +2080,17 @@ git commit -m "feat(core): add raw ingestion, enrichment review queue, sync aler
 
 ### Task 6: Intervention Draft Approval & Internal De-identified Auth Gateway
 
-**Files:**
-- Create: `core-service/src/main/java/com/yfx/clinical/intervention/InterventionDraft.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/intervention/InterventionDraftRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/intervention/InterventionController.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/internal/InternalAccessAudit.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/internal/InternalAccessAuditRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/internal/InternalClinicalController.java`
-- Test: `core-service/src/test/java/com/yfx/clinical/internal/InternalClinicalControllerTest.java`
+**Files (Global MVC Layered Structure + Alibaba Java Guidelines + Chinese Javadoc):**
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/InterventionDraft.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/InternalAccessAudit.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/InterventionDraftRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/InternalAccessAuditRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/service/InterventionService.java`, `InternalClinicalService.java` (interfaces)
+- Create: `core-service/src/main/java/com/yfx/clinical/service/impl/InterventionServiceImpl.java`, `InternalClinicalServiceImpl.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/dto/InterventionReviewRequest.java`, `CreateDraftRequest.java`, `CommitEnrichmentRequest.java`, `FlagEnrichmentRequest.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/controller/InterventionController.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/controller/InternalClinicalController.java`
+- Test: `core-service/src/test/java/com/yfx/clinical/controller/InternalClinicalControllerTest.java`
 
 **Interfaces:**
 - Produces: `/internal/v1/patients/{pseudoId}/summary`, `/internal/v1/interventions/drafts`, `/internal/v1/raw-events/pending`, `/internal/v1/enrichment/commit`, `/internal/v1/enrichment/flag`.
@@ -2489,18 +2496,20 @@ git commit -m "feat(core): add intervention draft review and de-identified inter
 
 ### Task 7: Clinical Research Core (Projects, Cohort Screening, CRF Alignment & De-identified Export)
 
-**Files:**
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchProject.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchSubject.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchCrfRecord.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchAuditLog.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchProjectRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchSubjectRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchCrfRecordRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchAuditLogRepository.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchService.java`
-- Create: `core-service/src/main/java/com/yfx/clinical/research/ResearchController.java`
-- Test: `core-service/src/test/java/com/yfx/clinical/research/ResearchServiceTest.java`
+**Files (Global MVC Layered Structure + Alibaba Java Guidelines + Chinese Javadoc):**
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/ResearchProject.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/ResearchSubject.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/ResearchCrfRecord.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/entity/ResearchAuditLog.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/ResearchProjectRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/ResearchSubjectRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/ResearchCrfRecordRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/repository/ResearchAuditLogRepository.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/service/ResearchService.java` (interface)
+- Create: `core-service/src/main/java/com/yfx/clinical/service/impl/ResearchServiceImpl.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/dto/CreateResearchProjectRequest.java`
+- Create: `core-service/src/main/java/com/yfx/clinical/controller/ResearchController.java`
+- Test: `core-service/src/test/java/com/yfx/clinical/service/ResearchServiceTest.java`
 
 **Interfaces:**
 - Consumes: `PatientProfileRepository`, `PatientEnrollmentRepository`, `MetricRecordRepository`, `DiseaseTemplateRepository`.
