@@ -67,6 +67,12 @@ def chunk_document(
     if overlap_tokens is not None:
         overlap_words = overlap_tokens
 
+    if max_words <= 0 or overlap_words < 0 or overlap_words >= max_words:
+        raise ValueError(
+            f"Invalid chunking parameters: max_words={max_words}, overlap_words={overlap_words}. "
+            f"Requirements: max_words > 0, overlap_words >= 0, overlap_words < max_words."
+        )
+
     chunks: list[ChunkPayload] = []
     idx = 0
     step = max(1, max_words - overlap_words)

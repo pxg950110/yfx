@@ -74,3 +74,28 @@ def test_chunk_document_with_max_tokens_alias():
     chunks = chunk_document(parsed, max_tokens=50, overlap_tokens=10)
     assert len(chunks) > 1
     assert all(isinstance(c, ChunkPayload) for c in chunks)
+
+
+def test_multi_h1_markdown_preserves_first_h1_title():
+    md = "# 临床实践指南：2型糖尿病综合防治\n前言说明\n## 第一章 诊断标准\n标准正文\n# 附录 A 参考文献\n文献列表\n# 附录 B 专家组名单\n专家名单"
+    parsed = parse_bytes("guide.md", md.encode("utf-8"))
+    assert parsed.title == "临床实践指南：2型糖尿病综合防治"
+    assert len(parsed.sections) == 4
+
+
+def test_invalid_chunking_parameters_rejected():
+    md = "# 测试\n正文内容"
+    parsed = parse_bytes("test.md", md.encode("utf-8"))
+
+    with pytest.raises(ValueError, match="Invalid chunking parameters"):
+        chunk_document(parsed, max_words=100, overlap_words=100)
+
+    with pytest.raises(ValueError, match="Invalid chunking parameters"):
+        chunk_document(parsed, max_words=100, overlap_words=150)
+
+    with pytest.raises(ValueError, match="Invalid chunking parameters"):
+        chunk_document(parsed, max_words=0, overlap_words=0)
+
+    with pytest.raises(ValueError, match="Invalid chunking parameters"):
+        chunk_document(parsed, max_words=100, overlap_words=-5)
+

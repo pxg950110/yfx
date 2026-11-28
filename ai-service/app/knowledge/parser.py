@@ -77,6 +77,8 @@ def _parse_markdown(text: str, default_title: str) -> ParsedDocument:
     sections: list[ParsedSection] = []
     buf: list[str] = []
     current_path = default_title
+    first_h1: str | None = None
+    first_heading: str | None = None
 
     for line in text.splitlines():
         m = re.match(r"^(#{1,6})\s+(.+)$", line.strip())
@@ -88,6 +90,10 @@ def _parse_markdown(text: str, default_title: str) -> ParsedDocument:
                 buf.clear()
             level = len(m.group(1))
             heading = m.group(2).strip()
+            if first_heading is None:
+                first_heading = heading
+            if level == 1 and first_h1 is None:
+                first_h1 = heading
             stack = [item for item in stack if item[0] < level]
             stack.append((level, heading))
             current_path = " > ".join(h for _, h in stack)
@@ -102,7 +108,7 @@ def _parse_markdown(text: str, default_title: str) -> ParsedDocument:
     if not sections and text.strip():
         sections.append(ParsedSection(section_path=default_title, content=text.strip()))
 
-    title = stack[0][1] if stack else default_title
+    title = first_h1 or first_heading or (stack[0][1] if stack else default_title)
     return ParsedDocument(title=title, sections=sections, raw_text=text, content_hash=compute_sha256(text))
 
 
