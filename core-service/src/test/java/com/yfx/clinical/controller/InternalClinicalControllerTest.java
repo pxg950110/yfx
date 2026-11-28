@@ -1,0 +1,194 @@
+package com.yfx.clinical.controller;
+
+import com.yfx.clinical.entity.InternalAccessAudit;
+import com.yfx.clinical.entity.RawClinicalEvent;
+import com.yfx.clinical.repository.InternalAccessAuditRepository;
+import com.yfx.clinical.repository.RawClinicalEventRepository;
+import com.yfx.clinical.service.PatientEnrollmentService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 内部脱敏临床数据网关接口集成测试。
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@Transactional
+class InternalClinicalControllerTest {
+
+    private static final String HEADER_INTERNAL_TOKEN = "X-Internal-Service-Token";
+    private static final String HEADER_ACTOR_ROLE = "X-Actor-Role";
+    private static final String HEADER_ACTOR_ID = "X-Actor-Id";
+    private static final String VALID_TOKEN = "test-internal-token";
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private PatientEnrollmentService enrollmentService;
+
+    @Autowired
+    private RawClinicalEventRepository rawEventRepository;
+
+    @Autowired
+    private InternalAccessAuditRepository auditRepository;
+
+    @Test
+    @DisplayName("测试安全鉴权、角色隔离、跨患者越权拦截与PII脱敏")
+    void rejectsMissingTokenAndPatientCrossAccessAndStripsPii() throws Exception {
+        var p1 = enrollmentService.createPatient("P-INT-1", "机密姓名", "M", LocalDate.of(1975, 1, 1), "13800001111", "{}");
+        var p2 = enrollmentService.createPatient("P-INT-2", "他人姓名", "F", LocalDate.of(1980, 1, 1), "13800002222", "{}");
+
+        // 1. Missing token -> 401
+        mockMvc.perform(get("/internal/v1/patients/" + p1.getPatientPseudoId() + "/summary"))
+                .andExpect(status().isUnauthorized());
+
+        // 2. Invalid token -> 401
+        mockMvc.perform(get("/internal/v1/patients/" + p1.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, "invalid-token")
+                        .header(HEADER_ACTOR_ROLE, "DOCTOR")
+                        .header(HEADER_ACTOR_ID, "DOC-1"))
+                .andExpect(status().isUnauthorized());
+
+        // 3. Missing actor context -> 403
+        mockMvc.perform(get("/internal/v1/patients/" + p1.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN))
+                .andExpect(status().isForbidden());
+
+        // 4. Patient accessing another patient -> 403
+        mockMvc.perform(get("/internal/v1/patients/" + p2.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, String.valueOf(p1.getId())))
+                .andExpect(status().isForbidden());
+
+        // 5. Researcher reading clinical summary -> 403
+        mockMvc.perform(get("/internal/v1/patients/" + p1.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-1"))
+                .andExpect(status().isForbidden());
+
+        // 6. Doctor accessing p1 -> 200 without PII fields
+        mockMvc.perform(get("/internal/v1/patients/" + p1.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "DOCTOR")
+                        .header(HEADER_ACTOR_ID, "DOC-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.patientPseudoId").value(p1.getPatientPseudoId()))
+                .andExpect(jsonPath("$.name").doesNotExist())
+                .andExpect(jsonPath("$.phoneMasked").doesNotExist())
+                .andExpect(jsonPath("$.birthDate").doesNotExist())
+                .andExpect(jsonPath("$.patientNo").doesNotExist())
+                .andExpect(jsonPath("$.gender").value("M"))
+                .andExpect(jsonPath("$.ageGroup").isNotEmpty());
+
+        // 7. Patient accessing own summary -> 200
+        mockMvc.perform(get("/internal/v1/patients/" + p1.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, String.valueOf(p1.getId())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.patientPseudoId").value(p1.getPatientPseudoId()))
+                .andExpect(jsonPath("$.name").doesNotExist());
+
+        // 8. Patient cannot create intervention draft -> 403
+        mockMvc.perform(post("/internal/v1/interventions/drafts")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, String.valueOf(p1.getId()))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patientPseudoId\":\"" + p1.getPatientPseudoId() + "\",\"diseaseCode\":\"T2DM\",\"draftType\":\"FOLLOWUP\",\"contentJson\":\"{}\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("测试医生与系统创建干预草稿、待处理事件轮询、富化指标提交与标记审核")
+    void testDraftCreationRawEventsAndEnrichmentWorkflows() throws Exception {
+        var patient = enrollmentService.createPatient("P-INT-WORKFLOW", "李四", "F", LocalDate.of(1990, 5, 20), "13911112222", "{}");
+
+        // 1. 医生成功创建干预草稿
+        mockMvc.perform(post("/internal/v1/interventions/drafts")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "DOCTOR")
+                        .header(HEADER_ACTOR_ID, "DOC-99")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patientPseudoId\":\"" + patient.getPatientPseudoId() + "\",\"diseaseCode\":\"T2DM\",\"draftType\":\"DIET\",\"contentJson\":\"{\\\"plan\\\":\\\"low_carb\\\"}\",\"citationsJson\":\"[\\\"GUIDELINE-2026\\\"]\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").isNumber())
+                .andExpect(jsonPath("$.patientId").value(patient.getId()))
+                .andExpect(jsonPath("$.draftType").value("DIET"))
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+
+        // 2. 系统角色成功创建干预草稿
+        mockMvc.perform(post("/internal/v1/interventions/drafts")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "SYSTEM")
+                        .header(HEADER_ACTOR_ID, "SYS-AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"patientPseudoId\":\"" + patient.getPatientPseudoId() + "\",\"diseaseCode\":\"T2DM\",\"draftType\":\"MEDICATION\",\"contentJson\":\"{\\\"med\\\":\\\"metformin\\\"}\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DRAFT"));
+
+        // 3. 准备待处理原始事件
+        RawClinicalEvent rawEvent = new RawClinicalEvent();
+        rawEvent.setSourceSystem("LIS");
+        rawEvent.setExternalEventId("EXT-INT-001");
+        rawEvent.setPatientRef(patient.getPatientNo());
+        rawEvent.setEventType("LAB");
+        rawEvent.setPayloadJson("{\"glucose\":7.2}");
+        rawEvent.setProcessStatus("RECEIVED");
+        RawClinicalEvent savedRaw = rawEventRepository.save(rawEvent);
+
+        // 4. 查询待处理原始事件
+        mockMvc.perform(get("/internal/v1/raw-events/pending")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "SYSTEM")
+                        .header(HEADER_ACTOR_ID, "SYS-AGENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$").isArray());
+
+        // 5. 提交富化指标
+        mockMvc.perform(post("/internal/v1/enrichment/commit")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "SYSTEM")
+                        .header(HEADER_ACTOR_ID, "SYS-AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rawEventId\":" + savedRaw.getId() + ",\"patientId\":" + patient.getId() + ",\"diseaseCode\":\"T2DM\",\"sourceSystem\":\"LIS\",\"externalCode\":\"GLU_FASTING\",\"sourceUnit\":\"mmol/L\",\"value\":7.2}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.metricCode").value("GLU_FASTING"))
+                .andExpect(jsonPath("$.valueNum").value(7.2));
+
+        // 6. 标记低置信度指标待人工审核
+        mockMvc.perform(post("/internal/v1/enrichment/flag")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "SYSTEM")
+                        .header(HEADER_ACTOR_ID, "SYS-AGENT")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rawEventId\":" + savedRaw.getId() + ",\"patientId\":" + patient.getId() + ",\"diseaseCode\":\"T2DM\",\"proposedPayloadJson\":\"{\\\"hba1c\\\":6.5}\",\"confidence\":0.65,\"evidenceExcerpt\":\"糖化血红蛋白约6.5%\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reviewStatus").value("PENDING"))
+                .andExpect(jsonPath("$.confidence").value(0.65));
+
+        // 7. 验证审计日志记录
+        List<InternalAccessAudit> audits = auditRepository.findByActorId("SYS-AGENT");
+        assertThat(audits).isNotEmpty();
+    }
+}
