@@ -38,15 +38,17 @@ public class InterventionController {
      *
      * @param patientId 患者 ID
      * @param status 可选状态过滤条件
-     * @param role 访问者角色请求头（X-Actor-Role）
+     * @param actorRole 访问者角色请求头（X-Actor-Role）
+     * @param actorId 访问者身份请求头（X-Actor-Id）
      * @return 干预草稿响应列表
      */
     @GetMapping("/patient/{patientId}")
     public List<InterventionDraftResponse> listByPatient(
             @PathVariable Long patientId,
             @RequestParam(required = false) String status,
-            @RequestHeader(value = "X-Actor-Role", required = false) String role) {
-        return interventionService.listDraftsByPatient(patientId, status, role);
+            @RequestHeader(value = "X-Actor-Role", required = false) String actorRole,
+            @RequestHeader(value = "X-Actor-Id", required = false) String actorId) {
+        return interventionService.listDraftsByPatient(patientId, status, actorRole, actorId);
     }
 
     /**

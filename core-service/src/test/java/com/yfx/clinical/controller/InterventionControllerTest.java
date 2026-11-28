@@ -132,9 +132,23 @@ class InterventionControllerTest {
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].id").value(draft1.id()));
 
-        // 3. 患者角色查询（不带状态过滤） -> 仅看到已通过的草稿 2，绝不能看到草稿 1
+        // 3. 患者角色缺少 X-Actor-Id -> 403 Forbidden
         mockMvc.perform(get("/api/clinical/v1/interventions/patient/" + patient.getId())
                         .header("X-Actor-Role", "PATIENT"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("无权访问其他患者的干预记录"));
+
+        // 3.1 患者角色使用不匹配的 X-Actor-Id 尝试越权访问 -> 403 Forbidden
+        mockMvc.perform(get("/api/clinical/v1/interventions/patient/" + patient.getId())
+                        .header("X-Actor-Role", "PATIENT")
+                        .header("X-Actor-Id", "999999"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.error").value("无权访问其他患者的干预记录"));
+
+        // 3.2 患者角色使用匹配的 X-Actor-Id 查询（不带状态过滤） -> 仅看到已通过的草稿 2，绝不能看到草稿 1
+        mockMvc.perform(get("/api/clinical/v1/interventions/patient/" + patient.getId())
+                        .header("X-Actor-Role", "PATIENT")
+                        .header("X-Actor-Id", String.valueOf(patient.getId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].id").value(draft2.id()))
@@ -143,7 +157,8 @@ class InterventionControllerTest {
         // 4. 患者角色尝试主动查询 DRAFT 状态 -> 返回空列表，隔离未审核草稿
         mockMvc.perform(get("/api/clinical/v1/interventions/patient/" + patient.getId())
                         .param("status", "DRAFT")
-                        .header("X-Actor-Role", "PATIENT"))
+                        .header("X-Actor-Role", "PATIENT")
+                        .header("X-Actor-Id", String.valueOf(patient.getId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
     }

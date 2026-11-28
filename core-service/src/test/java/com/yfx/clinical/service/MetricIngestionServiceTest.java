@@ -6,6 +6,7 @@ import com.yfx.clinical.entity.EnrichmentReviewItem;
 import com.yfx.clinical.entity.RawClinicalEvent;
 import com.yfx.clinical.repository.AlertEventRepository;
 import com.yfx.clinical.repository.DiseaseFeatureSnapshotRepository;
+import com.yfx.clinical.repository.DiseaseTemplateRepository;
 import com.yfx.clinical.repository.EnrichmentReviewRepository;
 import com.yfx.clinical.repository.RawClinicalEventRepository;
 import org.junit.jupiter.api.DisplayName;
@@ -46,6 +47,9 @@ class MetricIngestionServiceTest {
 
     @Autowired
     private EnrichmentReviewRepository reviewRepo;
+
+    @Autowired
+    private DiseaseTemplateRepository diseaseRepo;
 
     @Test
     @DisplayName("危急血糖指标摄取触发高危预警并幂等更新特征快照")
@@ -164,5 +168,43 @@ class MetricIngestionServiceTest {
                 6.0, fixedTime, "MANUAL", "DOCTOR", "{}");
 
         assertThat(second.getId()).isEqualTo(first.getId());
+    }
+
+    @Test
+    @DisplayName("高血压危急预警不应跨病种膨胀糖尿病的特征快照风险等级")
+    void criticalHtnAlertDoesNotInflateT2dmSnapshotRiskLevel() {
+        var patient = enrollmentService.createPatient(
+                "P-2026-CROSS", "周跨病种", "M", LocalDate.of(1982, 6, 18), "138****0007", "{}");
+        enrollmentService.enrollDirect(patient.getId(), "T2DM", "DOC-1", "{}");
+        enrollmentService.enrollDirect(patient.getId(), "HTN", "DOC-2", "{}");
+
+        var t2dmDisease = diseaseRepo.findByCode("T2DM").orElseThrow();
+        var htnDisease = diseaseRepo.findByCode("HTN").orElseThrow();
+
+        // 1. 提交正常血糖指标 (5.2 mmol/L)
+        ingestionService.commitEnrichedMetric(
+                patient.getId(), "T2DM", null, "HIS_LIS", "FBG", "mmol/L",
+                5.2, LocalDateTime.now(), "HIS_SYNC", "RULE", "{}");
+
+        // 2. 提交高血压危急指标 (收缩压 195 mmHg > critical_high 180 mmHg)
+        ingestionService.commitEnrichedMetric(
+                patient.getId(), "HTN", null, "HOME_DEVICE", "BP_SYS", "mmHg",
+                195.0, LocalDateTime.now(), "DEVICE", "RULE", "{}");
+
+        // 验证高血压确实生成了 CRITICAL 预警
+        var htnAlerts = alertRepo.findByPatientIdAndDiseaseIdAndStatus(patient.getId(), htnDisease.getId(), AlertEvent.STATUS_PENDING);
+        assertThat(htnAlerts).hasSize(1);
+        assertThat(htnAlerts.get(0).getSeverity()).isEqualTo(AlertEvent.SEVERITY_CRITICAL);
+
+        // 验证高血压的特征快照为 HIGH 风险
+        var htnSnapshot = snapshotRepo.findByPatientIdAndDiseaseIdAndWindowDays(
+                patient.getId(), htnDisease.getId(), DiseaseFeatureSnapshot.DEFAULT_WINDOW_DAYS).orElseThrow();
+        assertThat(htnSnapshot.getRiskLevel()).isEqualTo(DiseaseFeatureSnapshot.RISK_HIGH);
+
+        // 3. 重新计算或获取糖尿病特征快照，验证其风险等级保持为 LOW，未被高血压危急值膨胀为 HIGH
+        ingestionService.recomputeSnapshot(patient.getId(), t2dmDisease.getId(), DiseaseFeatureSnapshot.DEFAULT_WINDOW_DAYS);
+        var t2dmSnapshot = snapshotRepo.findByPatientIdAndDiseaseIdAndWindowDays(
+                patient.getId(), t2dmDisease.getId(), DiseaseFeatureSnapshot.DEFAULT_WINDOW_DAYS).orElseThrow();
+        assertThat(t2dmSnapshot.getRiskLevel()).isEqualTo(DiseaseFeatureSnapshot.RISK_LOW);
     }
 }

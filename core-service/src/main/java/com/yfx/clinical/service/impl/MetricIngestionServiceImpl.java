@@ -27,7 +27,6 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -278,7 +277,7 @@ public class MetricIngestionServiceImpl implements MetricIngestionService {
             }
         });
 
-        List<AlertEvent> pendingAlerts = alertRepo.findByPatientIdAndStatus(patientId, AlertEvent.STATUS_PENDING);
+        List<AlertEvent> pendingAlerts = alertRepo.findByPatientIdAndDiseaseIdAndStatus(patientId, diseaseId, AlertEvent.STATUS_PENDING);
         boolean hasCritical = pendingAlerts.stream()
                 .anyMatch(a -> AlertEvent.SEVERITY_CRITICAL.equals(a.getSeverity()));
 

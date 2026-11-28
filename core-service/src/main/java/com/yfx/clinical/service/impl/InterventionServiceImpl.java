@@ -55,13 +55,16 @@ public class InterventionServiceImpl implements InterventionService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<InterventionDraftResponse> listDraftsByPatient(Long patientId, String status, String actorRole) {
+    public List<InterventionDraftResponse> listDraftsByPatient(Long patientId, String status, String actorRole, String actorId) {
         if (patientId == null) {
             return Collections.emptyList();
         }
 
-        // 当访问者为患者时，强制只允许查看已审核通过（APPROVED）的干预建议，绝对不可暴露待审核草稿（DRAFT）
+        // 当访问者为患者时，校验操作人身份归属，强制只允许查看已审核通过（APPROVED）的干预建议，绝对不可暴露待审核草稿（DRAFT）
         if (ROLE_PATIENT.equalsIgnoreCase(actorRole)) {
+            if (actorId == null || !Objects.equals(String.valueOf(patientId), actorId)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "无权访问其他患者的干预记录");
+            }
             if (status == null || InterventionDraft.STATUS_APPROVED.equalsIgnoreCase(status)) {
                 return draftRepository.findByPatientIdAndStatus(patientId, InterventionDraft.STATUS_APPROVED)
                         .stream()

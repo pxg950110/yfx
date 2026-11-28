@@ -41,6 +41,14 @@ public interface MetricRecordRepository extends JpaRepository<MetricRecord, Long
     List<MetricRecord> findByPatientIdOrderByMeasuredAtDesc(Long patientId);
 
     /**
+     * 根据患者 ID 查询最近 20 条指标记录，按测量时间降序排序。
+     *
+     * @param patientId 患者 ID
+     * @return 匹配的最近至多 20 条指标记录列表
+     */
+    List<MetricRecord> findTop20ByPatientIdOrderByMeasuredAtDesc(Long patientId);
+
+    /**
      * 根据患者 ID 集合、专病模板 ID 及指标唯一编码批量查询指标记录。
      *
      * @param patientIds 患者 ID 集合

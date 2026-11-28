@@ -118,6 +118,7 @@ class DiseaseControllerTest {
         mockMvc.perform(post("/api/clinical/v1/diseases")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(invalidPayload))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").isNotEmpty());
     }
 }

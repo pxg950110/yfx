@@ -60,7 +60,6 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
     private static final String DEFAULT_SOURCE = "ENRICHMENT";
     private static final String DEFAULT_PROCESSED_BY = "AGENT";
 
-    private static final int RECENT_METRICS_LIMIT = 20;
     private static final int AGE_BUCKET_SIZE = 10;
     private static final int AGE_BUCKET_OFFSET = 9;
 
@@ -149,9 +148,8 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
                 .map(DiseaseFeatureSnapshotResponse::from)
                 .toList();
 
-        List<MetricRecordResponse> recentMetrics = metricRepository.findByPatientIdOrderByMeasuredAtDesc(patient.getId())
+        List<MetricRecordResponse> recentMetrics = metricRepository.findTop20ByPatientIdOrderByMeasuredAtDesc(patient.getId())
                 .stream()
-                .limit(RECENT_METRICS_LIMIT)
                 .map(MetricRecordResponse::from)
                 .toList();
 

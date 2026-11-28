@@ -1,8 +1,11 @@
 package com.yfx.clinical.controller;
 
 import com.yfx.clinical.entity.InternalAccessAudit;
+import com.yfx.clinical.entity.MetricRecord;
 import com.yfx.clinical.entity.RawClinicalEvent;
+import com.yfx.clinical.repository.DiseaseTemplateRepository;
 import com.yfx.clinical.repository.InternalAccessAuditRepository;
+import com.yfx.clinical.repository.MetricRecordRepository;
 import com.yfx.clinical.repository.RawClinicalEventRepository;
 import com.yfx.clinical.service.PatientEnrollmentService;
 import org.junit.jupiter.api.DisplayName;
@@ -16,9 +19,11 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -49,6 +54,12 @@ class InternalClinicalControllerTest {
 
     @Autowired
     private InternalAccessAuditRepository auditRepository;
+
+    @Autowired
+    private MetricRecordRepository metricRecordRepository;
+
+    @Autowired
+    private DiseaseTemplateRepository diseaseTemplateRepository;
 
     @Test
     @DisplayName("测试安全鉴权、角色隔离、跨患者越权拦截与PII脱敏")
@@ -262,5 +273,37 @@ class InternalClinicalControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"patientId\":" + patient.getId() + ",\"diseaseCode\":\"T2DM\",\"proposedPayloadJson\":\"{}\",\"confidence\":0.5}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("测试脱敏摘要接口查询最近指标记录限制至多返回前20条")
+    void testTop20RecentMetricsBoundedInSummary() throws Exception {
+        var patient = enrollmentService.createPatient("P-TOP20", "指标限流", "F", LocalDate.of(1985, 2, 10), "13812348888", "{}");
+        var disease = diseaseTemplateRepository.findByCode("T2DM").orElseThrow();
+
+        // 插入 25 条指标记录，时间从 1 小时前至 25 小时前
+        LocalDateTime baseTime = LocalDateTime.of(2026, 11, 29, 12, 0, 0);
+        for (int i = 1; i <= 25; i++) {
+            MetricRecord record = new MetricRecord();
+            record.setPatientId(patient.getId());
+            record.setDiseaseId(disease.getId());
+            record.setMetricCode("fasting_glucose");
+            record.setValueNum(5.0 + (i * 0.1));
+            record.setUnit("mmol/L");
+            record.setMeasuredAt(baseTime.minusHours(i));
+            record.setSource("HIS_LIS");
+            record.setProcessedBy("RULE");
+            record.setDedupKey("DEDUP-TOP20-" + i);
+            metricRecordRepository.save(record);
+        }
+
+        // 查询脱敏摘要，验证 recentMetrics 严格受限为前 20 条，且按测量时间降序排序
+        mockMvc.perform(get("/internal/v1/patients/" + patient.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "DOCTOR")
+                        .header(HEADER_ACTOR_ID, "DOC-CHIEF"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recentMetrics", hasSize(20)))
+                .andExpect(jsonPath("$.recentMetrics[0].measuredAt").value("2026-11-29T11:00:00"));
     }
 }

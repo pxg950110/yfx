@@ -13,14 +13,15 @@ public interface InterventionService {
 
     /**
      * 根据患者 ID 查询干预建议列表。
-     * 当访问者角色为患者（PATIENT）时，强制仅暴露已审核通过（APPROVED）的干预建议，拦截待审核草稿（DRAFT）。
+     * 当访问者角色为患者（PATIENT）时，要求操作者 ID 与患者 ID 匹配，并强制仅暴露已审核通过（APPROVED）的干预建议，拦截待审核草稿（DRAFT）。
      *
      * @param patientId 患者主键 ID
      * @param status 可选的草稿状态过滤（DRAFT / APPROVED / REJECTED）
      * @param actorRole 访问者角色（PATIENT / DOCTOR / SYSTEM 等）
+     * @param actorId 访问者操作人 ID
      * @return 符合权限范围的干预草稿响应列表
      */
-    List<InterventionDraftResponse> listDraftsByPatient(Long patientId, String status, String actorRole);
+    List<InterventionDraftResponse> listDraftsByPatient(Long patientId, String status, String actorRole, String actorId);
 
     /**
      * 医生审核干预建议草稿，确认或修改方案内容，并标记审核通过或驳回。
