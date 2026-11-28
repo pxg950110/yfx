@@ -88,6 +88,7 @@ def upgrade() -> None:
         sa.Column("summary", sa.Text(), nullable=False),
         sa.Column("resolution_status", sa.String(32), nullable=False),
         sa.Column("created_at", sa.DateTime(), nullable=False),
+        sa.UniqueConstraint("new_document_id", "existing_document_id", name="uq_conflict_pair"),
         schema="knowledge",
     )
 
