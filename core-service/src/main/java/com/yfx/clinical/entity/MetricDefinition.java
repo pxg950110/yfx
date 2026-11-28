@@ -1,4 +1,4 @@
-package com.yfx.clinical.disease;
+package com.yfx.clinical.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -52,175 +52,224 @@ public class MetricDefinition {
     private String trendRuleJson;
 
     /**
-     * JPA 默认构造方法。
+     * 默认构造方法。
      */
-    public MetricDefinition() {}
+    public MetricDefinition() {
+    }
 
     /**
      * 获取指标定义 ID。
      *
      * @return 指标 ID
      */
-    public Long getId() { return id; }
+    public Long getId() {
+        return id;
+    }
 
     /**
      * 设置指标定义 ID。
      *
      * @param id 指标 ID
      */
-    public void setId(Long id) { this.id = id; }
+    public void setId(Long id) {
+        this.id = id;
+    }
 
     /**
      * 获取所属疾病模板 ID。
      *
      * @return 疾病 ID
      */
-    public Long getDiseaseId() { return diseaseId; }
+    public Long getDiseaseId() {
+        return diseaseId;
+    }
 
     /**
      * 设置所属疾病模板 ID。
      *
      * @param diseaseId 疾病 ID
      */
-    public void setDiseaseId(Long diseaseId) { this.diseaseId = diseaseId; }
+    public void setDiseaseId(Long diseaseId) {
+        this.diseaseId = diseaseId;
+    }
 
     /**
      * 获取指标编码。
      *
      * @return 指标编码
      */
-    public String getCode() { return code; }
+    public String getCode() {
+        return code;
+    }
 
     /**
      * 设置指标编码。
      *
      * @param code 指标编码
      */
-    public void setCode(String code) { this.code = code; }
+    public void setCode(String code) {
+        this.code = code;
+    }
 
     /**
      * 获取指标名称。
      *
      * @return 指标名称
      */
-    public String getName() { return name; }
+    public String getName() {
+        return name;
+    }
 
     /**
      * 设置指标名称。
      *
      * @param name 指标名称
      */
-    public void setName(String name) { this.name = name; }
+    public void setName(String name) {
+        this.name = name;
+    }
 
     /**
      * 获取指标单位。
      *
      * @return 测量单位
      */
-    public String getUnit() { return unit; }
+    public String getUnit() {
+        return unit;
+    }
 
     /**
      * 设置指标单位。
      *
      * @param unit 测量单位
      */
-    public void setUnit(String unit) { this.unit = unit; }
+    public void setUnit(String unit) {
+        this.unit = unit;
+    }
 
     /**
      * 获取正常范围下限。
      *
      * @return 正常下限
      */
-    public Double getNormalMin() { return normalMin; }
+    public Double getNormalMin() {
+        return normalMin;
+    }
 
     /**
      * 设置正常范围下限。
      *
      * @param normalMin 正常下限
      */
-    public void setNormalMin(Double normalMin) { this.normalMin = normalMin; }
+    public void setNormalMin(Double normalMin) {
+        this.normalMin = normalMin;
+    }
 
     /**
      * 获取正常范围上限。
      *
      * @return 正常上限
      */
-    public Double getNormalMax() { return normalMax; }
+    public Double getNormalMax() {
+        return normalMax;
+    }
 
     /**
      * 设置正常范围上限。
      *
      * @param normalMax 正常上限
      */
-    public void setNormalMax(Double normalMax) { this.normalMax = normalMax; }
+    public void setNormalMax(Double normalMax) {
+        this.normalMax = normalMax;
+    }
 
     /**
      * 获取低值预警阈值。
      *
      * @return 低值预警值
      */
-    public Double getWarnLow() { return warnLow; }
+    public Double getWarnLow() {
+        return warnLow;
+    }
 
     /**
      * 设置低值预警阈值。
      *
      * @param warnLow 低值预警值
      */
-    public void setWarnLow(Double warnLow) { this.warnLow = warnLow; }
+    public void setWarnLow(Double warnLow) {
+        this.warnLow = warnLow;
+    }
 
     /**
      * 获取高值预警阈值。
      *
      * @return 高值预警值
      */
-    public Double getWarnHigh() { return warnHigh; }
+    public Double getWarnHigh() {
+        return warnHigh;
+    }
 
     /**
      * 设置高值预警阈值。
      *
      * @param warnHigh 高值预警值
      */
-    public void setWarnHigh(Double warnHigh) { this.warnHigh = warnHigh; }
+    public void setWarnHigh(Double warnHigh) {
+        this.warnHigh = warnHigh;
+    }
 
     /**
      * 获取低危急值。
      *
      * @return 低危急值
      */
-    public Double getCriticalLow() { return criticalLow; }
+    public Double getCriticalLow() {
+        return criticalLow;
+    }
 
     /**
      * 设置低危急值。
      *
      * @param criticalLow 低危急值
      */
-    public void setCriticalLow(Double criticalLow) { this.criticalLow = criticalLow; }
+    public void setCriticalLow(Double criticalLow) {
+        this.criticalLow = criticalLow;
+    }
 
     /**
      * 获取高危急值。
      *
      * @return 高危急值
      */
-    public Double getCriticalHigh() { return criticalHigh; }
+    public Double getCriticalHigh() {
+        return criticalHigh;
+    }
 
     /**
      * 设置高危急值。
      *
      * @param criticalHigh 高危急值
      */
-    public void setCriticalHigh(Double criticalHigh) { this.criticalHigh = criticalHigh; }
+    public void setCriticalHigh(Double criticalHigh) {
+        this.criticalHigh = criticalHigh;
+    }
 
     /**
      * 获取趋势规则配置 JSON。
      *
      * @return 趋势规则 JSON
      */
-    public String getTrendRuleJson() { return trendRuleJson; }
+    public String getTrendRuleJson() {
+        return trendRuleJson;
+    }
 
     /**
      * 设置趋势规则配置 JSON。
      *
      * @param trendRuleJson 趋势规则 JSON
      */
-    public void setTrendRuleJson(String trendRuleJson) { this.trendRuleJson = trendRuleJson; }
+    public void setTrendRuleJson(String trendRuleJson) {
+        this.trendRuleJson = trendRuleJson;
+    }
 }

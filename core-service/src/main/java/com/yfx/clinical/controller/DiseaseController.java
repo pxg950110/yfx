@@ -1,14 +1,16 @@
-package com.yfx.clinical.disease;
+package com.yfx.clinical.controller;
 
+import com.yfx.clinical.dto.CreateDiseaseRequest;
+import com.yfx.clinical.entity.DiseaseTemplate;
+import com.yfx.clinical.repository.DiseaseTemplateRepository;
+import com.yfx.clinical.repository.MetricDefinitionRepository;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -57,10 +59,22 @@ public class DiseaseController {
         DiseaseTemplate template = new DiseaseTemplate();
         template.setCode(request.code().trim());
         template.setName(request.name().trim());
-        template.setVersion(request.version() != null && !request.version().isBlank() ? request.version().trim() : "1.0.0");
+
+        if (request.version() != null && !request.version().isBlank()) {
+            template.setVersion(request.version().trim());
+        } else {
+            template.setVersion("1.0.0");
+        }
+
         template.setSkillKey(request.skillKey().trim());
         template.setScreeningRulesJson(request.screeningRulesJson().trim());
-        template.setStatus(request.status() != null && !request.status().isBlank() ? request.status().trim() : "ACTIVE");
+
+        if (request.status() != null && !request.status().isBlank()) {
+            template.setStatus(request.status().trim());
+        } else {
+            template.setStatus("ACTIVE");
+        }
+
         return diseaseRepo.save(template);
     }
 
@@ -76,17 +90,5 @@ public class DiseaseController {
         DiseaseTemplate disease = diseaseRepo.findByCode(code)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "未找到该疾病编码: " + code));
         return Map.of("disease", disease, "metrics", metricDefRepo.findByDiseaseId(disease.getId()));
-    }
-
-    /**
-     * 统一捕获非法参数异常并返回 HTTP 400 Bad Request。
-     *
-     * @param ex 捕获到的 IllegalArgumentException 异常
-     * @return 错误信息响应体
-     */
-    @ExceptionHandler(IllegalArgumentException.class)
-    @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public Map<String, String> handleIllegalArgumentException(IllegalArgumentException ex) {
-        return Map.of("error", ex.getMessage() != null ? ex.getMessage() : "请求参数不合法");
     }
 }

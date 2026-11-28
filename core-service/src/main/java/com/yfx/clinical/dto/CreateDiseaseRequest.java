@@ -1,4 +1,4 @@
-package com.yfx.clinical.disease;
+package com.yfx.clinical.dto;
 
 import jakarta.validation.constraints.NotBlank;
 
@@ -28,4 +28,5 @@ public record CreateDiseaseRequest(
         String screeningRulesJson,
 
         String status
-) {}
+) {
+}

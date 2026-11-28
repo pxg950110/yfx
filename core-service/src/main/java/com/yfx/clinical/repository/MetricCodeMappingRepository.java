@@ -1,6 +1,8 @@
-package com.yfx.clinical.disease;
+package com.yfx.clinical.repository;
 
+import com.yfx.clinical.entity.MetricCodeMapping;
 import org.springframework.data.jpa.repository.JpaRepository;
+
 import java.util.Optional;
 
 /**
