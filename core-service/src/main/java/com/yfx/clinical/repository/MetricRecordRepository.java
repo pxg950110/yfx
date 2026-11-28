@@ -4,6 +4,7 @@ import com.yfx.clinical.entity.MetricRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -38,4 +39,15 @@ public interface MetricRecordRepository extends JpaRepository<MetricRecord, Long
      * @return 匹配的指标记录列表
      */
     List<MetricRecord> findByPatientIdOrderByMeasuredAtDesc(Long patientId);
+
+    /**
+     * 根据患者 ID 集合、专病模板 ID 及指标唯一编码批量查询指标记录。
+     *
+     * @param patientIds 患者 ID 集合
+     * @param diseaseId 专病模板 ID
+     * @param metricCode 指标编码（如 hba1c）
+     * @return 匹配的临床指标记录列表
+     */
+    List<MetricRecord> findByPatientIdInAndDiseaseIdAndMetricCode(
+            Collection<Long> patientIds, Long diseaseId, String metricCode);
 }

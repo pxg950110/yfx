@@ -29,12 +29,14 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * 临床科研核心业务服务实现类。
@@ -93,6 +95,47 @@ public class ResearchServiceImpl implements ResearchService {
      * 年龄上限默认值。
      */
     public static final int DEFAULT_MAX_AGE = 120;
+
+    /**
+     * PII 过滤字段名：患者姓名。
+     */
+    public static final String PII_KEY_NAME = "name";
+
+    /**
+     * PII 过滤字段名：院内病案号。
+     */
+    public static final String PII_KEY_PATIENT_NO = "patientNo";
+
+    /**
+     * PII 过滤字段名：掩码手机号。
+     */
+    public static final String PII_KEY_PHONE_MASKED = "phoneMasked";
+
+    /**
+     * PII 过滤字段名：确切出生日期。
+     */
+    public static final String PII_KEY_BIRTH_DATE = "birthDate";
+
+    /**
+     * PII 过滤字段名：内部患者 ID。
+     */
+    public static final String PII_KEY_PATIENT_ID = "patientId";
+
+    /**
+     * 严格脱敏需过滤的所有 PII 字段集合。
+     */
+    public static final Set<String> PII_KEYS = Set.of(
+            PII_KEY_NAME,
+            PII_KEY_PATIENT_NO,
+            PII_KEY_PHONE_MASKED,
+            PII_KEY_BIRTH_DATE,
+            PII_KEY_PATIENT_ID
+    );
+
+    /**
+     * 基线对齐审计日志参数常量。
+     */
+    public static final String AUDIT_PARAMS_BASELINE_VISIT = "{\"visit\":\"BASELINE\"}";
 
     private final ResearchProjectRepository projectRepo;
     private final ResearchSubjectRepository subjectRepo;
@@ -179,6 +222,9 @@ public class ResearchServiceImpl implements ResearchService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<ResearchSubject> screenCohort(Long projectId, String actorId) {
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("Actor ID is required for cohort screening audit");
+        }
         ResearchProject project = projectRepo.findById(projectId)
                 .orElseThrow(() -> new IllegalArgumentException("Project not found: " + projectId));
         DiseaseTemplate disease = diseaseRepo.findByCode(project.getDiseaseCode())
@@ -199,13 +245,52 @@ public class ResearchServiceImpl implements ResearchService {
                 ? criteria.path("minMetricValue").asDouble()
                 : Double.NEGATIVE_INFINITY;
 
-        int seq = subjectRepo.findByProjectId(projectId).size() + 1;
-        List<ResearchSubject> result = new ArrayList<>();
-        List<PatientProfile> allPatients = profileRepo.findAll();
+        // 1. 仅按专病模板ID与ACTIVE状态精准批量查询已入组记录，杜绝患者全表扫描
+        List<PatientEnrollment> activeEnrollments = enrollmentRepo
+                .findByDiseaseIdAndScreeningStatus(disease.getId(), STATUS_ACTIVE);
+        if (activeEnrollments.isEmpty()) {
+            recordAudit(projectId, actorId, ACTION_SCREEN, project.getCriteriaJson());
+            return Collections.emptyList();
+        }
 
-        for (PatientProfile p : allPatients) {
-            Optional<PatientEnrollment> enrollment = enrollmentRepo.findByPatientIdAndDiseaseId(p.getId(), disease.getId());
-            if (enrollment.isEmpty() || !STATUS_ACTIVE.equals(enrollment.get().getScreeningStatus())) {
+        List<Long> patientIds = activeEnrollments.stream()
+                .map(PatientEnrollment::getPatientId)
+                .distinct()
+                .toList();
+
+        // 2. 批量拉取对应患者档案，避免循环逐条查询
+        Map<Long, PatientProfile> profileMap = profileRepo.findAllById(patientIds).stream()
+                .collect(Collectors.toMap(PatientProfile::getId, Function.identity()));
+
+        // 3. 批量查询已入选受试者，构建去重集合
+        List<ResearchSubject> existingSubjects = subjectRepo.findByProjectId(projectId);
+        Set<Long> existingPatientIds = existingSubjects.stream()
+                .map(ResearchSubject::getPatientId)
+                .collect(Collectors.toSet());
+
+        int seq = existingSubjects.size() + 1;
+
+        // 4. 若配置了指标过滤，单次批量加载患者专病指标记录，消除 N+1 循环查库
+        Set<Long> qualifiedMetricPatientIds;
+        if (!metricCode.isBlank()) {
+            List<MetricRecord> metrics = metricRepo.findByPatientIdInAndDiseaseIdAndMetricCode(
+                    patientIds, disease.getId(), metricCode);
+            qualifiedMetricPatientIds = metrics.stream()
+                    .filter(m -> m.getValueNum() != null && m.getValueNum() >= minMetric)
+                    .map(MetricRecord::getPatientId)
+                    .collect(Collectors.toSet());
+        } else {
+            qualifiedMetricPatientIds = Collections.emptySet();
+        }
+
+        List<ResearchSubject> result = new ArrayList<>();
+        for (Long patientId : patientIds) {
+            if (existingPatientIds.contains(patientId)) {
+                continue;
+            }
+
+            PatientProfile p = profileMap.get(patientId);
+            if (p == null) {
                 continue;
             }
 
@@ -214,27 +299,19 @@ public class ResearchServiceImpl implements ResearchService {
                 continue;
             }
 
-            if (!metricCode.isBlank()) {
-                List<MetricRecord> patientMetrics = metricRepo.findByPatientIdOrderByMeasuredAtDesc(p.getId());
-                boolean hasMatch = patientMetrics.stream()
-                        .anyMatch(m -> Objects.equals(metricCode, m.getMetricCode())
-                                && m.getValueNum() != null
-                                && m.getValueNum() >= minMetric);
-                if (!hasMatch) {
-                    continue;
-                }
+            if (!metricCode.isBlank() && !qualifiedMetricPatientIds.contains(patientId)) {
+                continue;
             }
 
-            if (subjectRepo.findByProjectIdAndPatientId(projectId, p.getId()).isEmpty()) {
-                ResearchSubject subject = new ResearchSubject();
-                subject.setProjectId(projectId);
-                subject.setPatientId(p.getId());
-                subject.setSubjectCode(String.format(SUBJECT_CODE_FORMAT, seq++));
-                subject.setGroupArm(ResearchSubject.DEFAULT_GROUP_ARM);
-                subject.setInclusionStatus(ResearchSubject.STATUS_INCLUDED);
-                subject.setEnrolledAt(LocalDateTime.now());
-                result.add(subjectRepo.save(subject));
-            }
+            ResearchSubject subject = new ResearchSubject();
+            subject.setProjectId(projectId);
+            subject.setPatientId(patientId);
+            subject.setSubjectCode(String.format(SUBJECT_CODE_FORMAT, seq++));
+            subject.setGroupArm(ResearchSubject.DEFAULT_GROUP_ARM);
+            subject.setInclusionStatus(ResearchSubject.STATUS_INCLUDED);
+            subject.setEnrolledAt(LocalDateTime.now());
+            result.add(subjectRepo.save(subject));
+            existingPatientIds.add(patientId);
         }
 
         recordAudit(projectId, actorId, ACTION_SCREEN, project.getCriteriaJson());
@@ -244,6 +321,9 @@ public class ResearchServiceImpl implements ResearchService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<ResearchCrfRecord> alignBaselineCrf(Long projectId, String actorId) {
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("Actor ID is required for CRF baseline alignment audit");
+        }
         List<ResearchSubject> subjects = subjectRepo.findByProjectId(projectId);
         List<ResearchCrfRecord> records = new ArrayList<>();
 
@@ -280,13 +360,16 @@ public class ResearchServiceImpl implements ResearchService {
             records.add(crfRepo.save(crf));
         }
 
-        recordAudit(projectId, actorId, ACTION_BUILD_CRF, "{\"visit\":\"BASELINE\"}");
+        recordAudit(projectId, actorId, ACTION_BUILD_CRF, AUDIT_PARAMS_BASELINE_VISIT);
         return records;
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public List<Map<String, Object>> exportDeidentifiedMatrix(Long projectId, String actorId) {
+        if (actorId == null || actorId.isBlank()) {
+            throw new IllegalArgumentException("Actor ID is required for de-identified export audit");
+        }
         Map<Long, String> subjectCodes = new HashMap<>();
         subjectRepo.findByProjectId(projectId).forEach(s -> subjectCodes.put(s.getId(), s.getSubjectCode()));
 
@@ -301,11 +384,7 @@ public class ResearchServiceImpl implements ResearchService {
                 JsonNode vals = objectMapper.readTree(r.getValuesJson());
                 vals.fields().forEachRemaining(entry -> {
                     String key = entry.getKey();
-                    if (!Objects.equals(key, "name")
-                            && !Objects.equals(key, "patientNo")
-                            && !Objects.equals(key, "phoneMasked")
-                            && !Objects.equals(key, "birthDate")
-                            && !Objects.equals(key, "patientId")) {
+                    if (!PII_KEYS.contains(key)) {
                         row.put(key, entry.getValue().asText());
                     }
                 });

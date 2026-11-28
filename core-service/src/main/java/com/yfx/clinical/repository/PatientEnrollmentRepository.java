@@ -35,4 +35,13 @@ public interface PatientEnrollmentRepository extends JpaRepository<PatientEnroll
      * @return 匹配状态的入组记录列表
      */
     List<PatientEnrollment> findByScreeningStatus(String screeningStatus);
+
+    /**
+     * 根据专病模板 ID 与入组筛查状态批量查询入组记录。
+     *
+     * @param diseaseId 专病模板 ID
+     * @param screeningStatus 筛查状态（如 ACTIVE 已入组）
+     * @return 匹配专病与状态的入组记录列表
+     */
+    List<PatientEnrollment> findByDiseaseIdAndScreeningStatus(Long diseaseId, String screeningStatus);
 }

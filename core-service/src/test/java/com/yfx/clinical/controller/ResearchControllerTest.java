@@ -151,5 +151,21 @@ class ResearchControllerTest {
 
         // 8. 验证审计日志已被完整记录（SCREEN、BUILD_CRF、EXPORT 至少3条）
         assertThat(auditRepo.findByProjectId(projectId)).hasSizeGreaterThanOrEqualTo(3);
+
+        // 9. 验证空白 actorId 均被拦截并返回 400 Bad Request
+        mockMvc.perform(post("/api/clinical/v1/research/projects/" + projectId + "/screen")
+                        .param("actorId", "   "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Actor ID is required for cohort screening audit"));
+
+        mockMvc.perform(post("/api/clinical/v1/research/projects/" + projectId + "/crf/align-baseline")
+                        .param("actorId", "   "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Actor ID is required for CRF baseline alignment audit"));
+
+        mockMvc.perform(get("/api/clinical/v1/research/projects/" + projectId + "/export")
+                        .param("actorId", "   "))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").value("Actor ID is required for de-identified export audit"));
     }
 }

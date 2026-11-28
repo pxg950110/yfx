@@ -1,10 +1,12 @@
 package com.yfx.clinical.service;
 
+import com.yfx.clinical.entity.PatientEnrollment;
 import com.yfx.clinical.entity.PatientProfile;
 import com.yfx.clinical.entity.ResearchAuditLog;
 import com.yfx.clinical.entity.ResearchCrfRecord;
 import com.yfx.clinical.entity.ResearchProject;
 import com.yfx.clinical.entity.ResearchSubject;
+import com.yfx.clinical.repository.PatientEnrollmentRepository;
 import com.yfx.clinical.repository.ResearchAuditLogRepository;
 import com.yfx.clinical.repository.ResearchCrfRecordRepository;
 import com.yfx.clinical.repository.ResearchSubjectRepository;
@@ -36,6 +38,9 @@ class ResearchServiceTest {
 
     @Autowired
     private PatientEnrollmentService enrollmentService;
+
+    @Autowired
+    private PatientEnrollmentRepository enrollmentRepo;
 
     @Autowired
     private MetricIngestionService ingestionService;
@@ -188,5 +193,87 @@ class ResearchServiceTest {
                         ResearchService.ACTION_EXPORT
                 );
         assertThat(logs).allMatch(l -> "DOC-AUDIT".equals(l.getActorId()));
+    }
+
+    @Test
+    @DisplayName("测试所有审计相关写操作对空或空白 actorId 的合法性校验拦截")
+    void rejectsNullOrBlankActorId() {
+        ResearchProject project = researchService.createProject(
+                "校验测试项目", "T2DM", "DOC-VALIDATE", "IRB-VAL-01", "COHORT", "{}");
+
+        // 1. screenCohort 校验
+        assertThatThrownBy(() -> researchService.screenCohort(project.getId(), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Actor ID");
+        assertThatThrownBy(() -> researchService.screenCohort(project.getId(), "   "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Actor ID");
+
+        // 2. alignBaselineCrf 校验
+        assertThatThrownBy(() -> researchService.alignBaselineCrf(project.getId(), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Actor ID");
+        assertThatThrownBy(() -> researchService.alignBaselineCrf(project.getId(), "   "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Actor ID");
+
+        // 3. exportDeidentifiedMatrix 校验
+        assertThatThrownBy(() -> researchService.exportDeidentifiedMatrix(project.getId(), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Actor ID");
+        assertThatThrownBy(() -> researchService.exportDeidentifiedMatrix(project.getId(), "   "))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Actor ID");
+    }
+
+    @Test
+    @DisplayName("测试批量队列筛选：精准过滤专病未入组、待确认候选人、疾病不匹配、年龄不合、指标不达标的各类患者")
+    void batchCohortScreeningAcrossDifferentEnrollments() {
+        // Patient A: T2DM 已入组 (ACTIVE), 年龄50岁 (符合 40-75), hba1c 8.0 (符合 >= 7.5) -> 应纳入
+        PatientProfile pA = enrollmentService.createPatient("P-BATCH-A", "符合患者A", "M", LocalDate.of(1976, 5, 1), "13800000001", "{}");
+        enrollmentService.enrollDirect(pA.getId(), "T2DM", "DOC-1", "{}");
+        ingestionService.commitEnrichedMetric(pA.getId(), "T2DM", null, "UI", "hba1c", "%", 8.0, LocalDateTime.now(), "MANUAL", "DOC", "{}");
+
+        // Patient B: T2DM 待确认 (CANDIDATE, 非 ACTIVE) -> 不应纳入
+        PatientProfile pB = enrollmentService.createPatient("P-BATCH-B", "候选人B", "F", LocalDate.of(1976, 5, 1), "13800000002", "{}");
+        enrollmentService.screenCandidateByIcd10(pB.getId(), "E11.9", "DOC-1");
+        ingestionService.commitEnrichedMetric(pB.getId(), "T2DM", null, "UI", "hba1c", "%", 8.0, LocalDateTime.now(), "MANUAL", "DOC", "{}");
+
+        // Patient C: HTN (不同疾病已入组 ACTIVE) -> 不应纳入
+        PatientProfile pC = enrollmentService.createPatient("P-BATCH-C", "高血压患者C", "M", LocalDate.of(1976, 5, 1), "13800000003", "{}");
+        enrollmentService.enrollDirect(pC.getId(), "HTN", "DOC-1", "{}");
+        ingestionService.commitEnrichedMetric(pC.getId(), "HTN", null, "UI", "hba1c", "%", 8.0, LocalDateTime.now(), "MANUAL", "DOC", "{}");
+
+        // Patient D: 未入组任何疾病 -> 不应纳入
+        enrollmentService.createPatient("P-BATCH-D", "无专病患者D", "M", LocalDate.of(1976, 5, 1), "13800000004", "{}");
+
+        // Patient E: T2DM 已入组 (ACTIVE), 年龄22岁 (超出 40-75) -> 不应纳入
+        PatientProfile pE = enrollmentService.createPatient("P-BATCH-E", "年轻患者E", "F", LocalDate.of(2004, 5, 1), "13800000005", "{}");
+        enrollmentService.enrollDirect(pE.getId(), "T2DM", "DOC-1", "{}");
+        ingestionService.commitEnrichedMetric(pE.getId(), "T2DM", null, "UI", "hba1c", "%", 8.5, LocalDateTime.now(), "MANUAL", "DOC", "{}");
+
+        // Patient F: T2DM 已入组 (ACTIVE), 年龄50岁, hba1c 6.5 (低于 7.5) -> 不应纳入
+        PatientProfile pF = enrollmentService.createPatient("P-BATCH-F", "低HbA1c患者F", "M", LocalDate.of(1976, 5, 1), "13800000006", "{}");
+        enrollmentService.enrollDirect(pF.getId(), "T2DM", "DOC-1", "{}");
+        ingestionService.commitEnrichedMetric(pF.getId(), "T2DM", null, "UI", "hba1c", "%", 6.5, LocalDateTime.now(), "MANUAL", "DOC", "{}");
+
+        // Patient G: T2DM 已入组 (ACTIVE), 年龄62岁 (符合 40-75), hba1c 9.5 (符合 >= 7.5) -> 应纳入
+        PatientProfile pG = enrollmentService.createPatient("P-BATCH-G", "符合患者G", "F", LocalDate.of(1964, 5, 1), "13800000007", "{}");
+        enrollmentService.enrollDirect(pG.getId(), "T2DM", "DOC-1", "{}");
+        ingestionService.commitEnrichedMetric(pG.getId(), "T2DM", null, "UI", "hba1c", "%", 9.5, LocalDateTime.now(), "MANUAL", "DOC", "{}");
+
+        ResearchProject project = researchService.createProject(
+                "批量纳排测试项目", "T2DM", "DOC-BATCH", "IRB-BATCH-01", "COHORT",
+                "{\"minAge\":40,\"maxAge\":75,\"metricCode\":\"hba1c\",\"minMetricValue\":7.5}"
+        );
+
+        List<ResearchSubject> subjects = researchService.screenCohort(project.getId(), "DOC-BATCH");
+
+        // 仅 Patient A 与 Patient G 成功纳入
+        assertThat(subjects).hasSize(2);
+        assertThat(subjects).extracting(ResearchSubject::getPatientId)
+                .containsExactlyInAnyOrder(pA.getId(), pG.getId());
+        assertThat(subjects).extracting(ResearchSubject::getSubjectCode)
+                .containsExactlyInAnyOrder("SUBJ-0001", "SUBJ-0002");
     }
 }
