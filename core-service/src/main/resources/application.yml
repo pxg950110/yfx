@@ -1,0 +1,25 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: core-service
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/yfx_platform?currentSchema=clinical}
+    username: ${SPRING_DATASOURCE_USERNAME:yfx}
+    password: ${SPRING_DATASOURCE_PASSWORD:yfx_dev_pass}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: clinical
+  flyway:
+    enabled: true
+    schemas: clinical
+    default-schema: clinical
+    create-schemas: true
+
+yfx:
+  internal:
+    service-token: ${YFX_INTERNAL_TOKEN:dev-internal-token-change-me}
