@@ -7,9 +7,9 @@
 from datetime import datetime
 import json
 import logging
-from typing import Any
+from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -91,7 +91,7 @@ class SubscriptionCreate(BaseModel):
     """创建外部数据源同步订阅的请求参数模型。"""
 
     disease_code: str = Field(..., description="专病编码，如 T2DM、HTN")
-    connector_type: str = Field(..., description="连接器类型，如 PUBMED、RSS、TRIAL")
+    connector_type: Literal["PUBMED", "RSS", "TRIAL"] = Field(..., description="连接器类型：PUBMED、RSS、TRIAL")
     query_or_url: str = Field(..., description="检索关键词或订阅源 URL 地址")
     cron_expr: str = Field("0 2 * * 1", description="定时触发 Cron 表达式")
     max_items: int = Field(10, description="单次抓取最大条目数")
@@ -127,7 +127,7 @@ def _validate_tier_and_audience(authority_tier: int, audience_scope: str) -> Non
 
 
 @router.post("/upload")
-async def upload_document(
+def upload_document(
     disease_code: str = Form(...),
     doc_type: str = Form("GUIDELINE"),
     authority_tier: int = Form(1),
@@ -136,9 +136,9 @@ async def upload_document(
     db: Session = Depends(get_db),
     curator: CurationClient = Depends(get_curation_client),
 ) -> dict[str, Any]:
-    """上传本地文件并解析审核入库。"""
+    """上传本地文件并解析审核入库。由线程池承接避免阻塞事件循环。"""
     _validate_tier_and_audience(authority_tier, audience_scope)
-    data = await file.read()
+    data = file.file.read()
     try:
         parsed = parse_bytes(file.filename or "upload.md", data)
     except ValueError as exc:
@@ -183,7 +183,7 @@ def search_knowledge(
     q: str,
     disease_code: str,
     caller_role: str = "DOCTOR",
-    top_k: int = 5,
+    top_k: int = Query(5, gt=0, description="返回最大条目数，必须大于0"),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """基于权威层级与角色视角的混合语义检索。"""
@@ -219,7 +219,9 @@ def trigger_sync(
 
     job = SyncJobRun(subscription_id=sub.id, status="RUNNING")
     db.add(job)
-    db.flush()
+    db.commit()
+    db.refresh(job)
+    job_id = job.id
 
     try:
         if sub.connector_type == "PUBMED":
@@ -248,24 +250,32 @@ def trigger_sync(
             if existing_id is None:
                 ingested_count += 1
 
-        job.status = "COMPLETED"
-        job.fetched_count = len(items)
-        job.ingested_count = ingested_count
-        job.finished_at = datetime.utcnow()
-        db.commit()
-        return {"job_id": job.id, "fetched": job.fetched_count, "ingested": job.ingested_count, "status": job.status}
+        active_job = db.get(SyncJobRun, job_id)
+        if active_job is not None:
+            active_job.status = "COMPLETED"
+            active_job.fetched_count = len(items)
+            active_job.ingested_count = ingested_count
+            active_job.finished_at = datetime.utcnow()
+            db.commit()
+        return {"job_id": job_id, "fetched": len(items), "ingested": ingested_count, "status": "COMPLETED"}
     except HTTPException as http_exc:
-        job.status = "FAILED"
-        job.error_message = http_exc.detail
-        job.finished_at = datetime.utcnow()
-        db.commit()
+        db.rollback()
+        failed_job = db.get(SyncJobRun, job_id)
+        if failed_job is not None:
+            failed_job.status = "FAILED"
+            failed_job.error_message = str(http_exc.detail)
+            failed_job.finished_at = datetime.utcnow()
+            db.commit()
         raise
     except Exception as exc:
-        logger.exception("Sync job %s failed: %s", job.id, exc)
-        job.status = "FAILED"
-        job.error_message = str(exc)
-        job.finished_at = datetime.utcnow()
-        db.commit()
+        logger.exception("Sync job %s failed: %s", job_id, exc)
+        db.rollback()
+        failed_job = db.get(SyncJobRun, job_id)
+        if failed_job is not None:
+            failed_job.status = "FAILED"
+            failed_job.error_message = str(exc)
+            failed_job.finished_at = datetime.utcnow()
+            db.commit()
         raise HTTPException(status_code=500, detail=f"Sync job failed: {exc}") from exc
 
 
@@ -291,6 +301,11 @@ def approve_pending_document(doc_id: int, db: Session = Depends(get_db)) -> dict
     doc = db.get(KnowledgeDocument, doc_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="Document not found")
+    if doc.status != "PENDING_REVIEW":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot approve document with status '{doc.status}'. Only 'PENDING_REVIEW' documents can be approved.",
+        )
     doc.status = "ACTIVE"
     embedder = get_embedder()
     if not doc.chunks:

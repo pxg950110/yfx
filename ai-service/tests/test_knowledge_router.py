@@ -172,6 +172,13 @@ def test_patient_search_isolation(test_setup):
     assert doctor_resp.status_code == 200
     assert len(doctor_resp.json()["hits"]) == 1
 
+    # top_k <= 0 校验失败返回 HTTP 422
+    invalid_top_k_resp = client.get(
+        "/api/ai/v1/knowledge/search",
+        params={"q": "二甲双胍", "disease_code": "T2DM", "caller_role": "DOCTOR", "top_k": 0},
+    )
+    assert invalid_top_k_resp.status_code == 422
+
 
 def test_upload_unsupported_file_and_validation(test_setup):
     """测试上传非法格式及参数校验失败时返回 HTTP 400。"""
@@ -226,6 +233,17 @@ def test_import_url_endpoint(test_setup):
 def test_subscription_and_sync_job_lifecycle(test_setup):
     """测试订阅配置创建、触发同步、幂等计数及任务失败状态跟踪。"""
     client, SessionFactory = test_setup
+
+    # 非法 connector_type 校验失败返回 HTTP 422
+    bad_type_resp = client.post(
+        "/api/ai/v1/knowledge/subscriptions",
+        json={
+            "disease_code": "T2DM",
+            "connector_type": "INVALID_CONNECTOR",
+            "query_or_url": "metformin diabetes",
+        },
+    )
+    assert bad_type_resp.status_code == 422
 
     sub_resp = client.post(
         "/api/ai/v1/knowledge/subscriptions",
@@ -355,6 +373,11 @@ def test_pending_curation_and_approve(test_setup):
     pending_resp2 = client.get("/api/ai/v1/knowledge/curation/pending")
     assert not any(d["id"] == doc_id for d in pending_resp2.json())
 
+    # 重复审批已激活文档（非 PENDING_REVIEW 状态）应返回 HTTP 400
+    repeat_approve_resp = client.post(f"/api/ai/v1/knowledge/curation/{doc_id}/approve")
+    assert repeat_approve_resp.status_code == 400
+    assert "PENDING_REVIEW" in repeat_approve_resp.json()["detail"]
+
     # 批准不存在文档返回 404
     assert client.post("/api/ai/v1/knowledge/curation/99999/approve").status_code == 404
 
@@ -463,3 +486,46 @@ def test_conflict_resolve_and_frontier_alert_protection(test_setup):
 
     # 不存在的冲突返回 404
     assert client.post("/api/ai/v1/knowledge/conflicts/99999/resolve", json={"action": "DISMISS"}).status_code == 404
+
+
+def test_sync_job_db_failure_rolls_back_and_persists_failed_status(test_setup):
+    """测试同步入库流程中数据库或审查管道抛出异常时，回滚并可靠持久化 FAILED 状态。"""
+    client, SessionFactory = test_setup
+
+    sub_resp = client.post(
+        "/api/ai/v1/knowledge/subscriptions",
+        json={"disease_code": "T2DM", "connector_type": "PUBMED", "query_or_url": "test", "max_items": 1},
+    )
+    assert sub_resp.status_code == 200
+    sub_id = sub_resp.json()["id"]
+
+    mock_items = [
+        FetchedKnowledgeItem(
+            title="异常测试文献",
+            raw_content="内容片段",
+            source_type="PUBMED",
+            doc_type="LITERATURE",
+            authority_tier=2,
+            evidence_level="A",
+            publish_year=2026,
+            pmid="99999",
+        )
+    ]
+    app.dependency_overrides[get_connector_factory] = lambda: FakeConnectorFactory(mock_items)
+
+    class CrashingCurator:
+        def curate(self, item, disease_code, existing_excerpts):
+            raise RuntimeError("Database transaction or model inference failed unexpectedly")
+
+    app.dependency_overrides[get_curation_client] = lambda: CrashingCurator()
+
+    resp = client.post(f"/api/ai/v1/knowledge/subscriptions/{sub_id}/sync")
+    assert resp.status_code == 500
+
+    with SessionFactory() as db:
+        failed_jobs = db.scalars(
+            select(SyncJobRun).where(SyncJobRun.subscription_id == sub_id, SyncJobRun.status == "FAILED")
+        ).all()
+        assert len(failed_jobs) == 1
+        assert "Database transaction or model inference failed" in failed_jobs[0].error_message
+
