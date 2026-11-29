@@ -2,6 +2,7 @@ package com.yfx.clinical.repository;
 
 import com.yfx.clinical.entity.MetricRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -58,4 +59,20 @@ public interface MetricRecordRepository extends JpaRepository<MetricRecord, Long
      */
     List<MetricRecord> findByPatientIdInAndDiseaseIdAndMetricCode(
             Collection<Long> patientIds, Long diseaseId, String metricCode);
+
+    /**
+     * 统计指定患者的指标记录数量。
+     *
+     * @param patientId 患者 ID
+     * @return 指标记录总数
+     */
+    long countByPatientId(Long patientId);
+
+    /**
+     * 按患者 ID 分组统计指标记录数量。
+     *
+     * @return [patientId, count] 数组列表
+     */
+    @Query("SELECT m.patientId, count(m) FROM MetricRecord m GROUP BY m.patientId")
+    List<Object[]> countGroupByPatientId();
 }

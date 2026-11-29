@@ -1,6 +1,9 @@
 package com.yfx.clinical.service.impl;
 
 import com.yfx.clinical.dto.AlertEventResponse;
+import com.yfx.clinical.dto.ClinicalDocumentResponse;
+import com.yfx.clinical.dto.ClinicalEncounterResponse;
+import com.yfx.clinical.dto.CommitClinicalBundleRequest;
 import com.yfx.clinical.dto.CommitEnrichmentRequest;
 import com.yfx.clinical.dto.CreateDraftRequest;
 import com.yfx.clinical.dto.DeidentifiedPatientSummaryResponse;
@@ -8,18 +11,27 @@ import com.yfx.clinical.dto.DiseaseFeatureSnapshotResponse;
 import com.yfx.clinical.dto.EnrichmentReviewItemResponse;
 import com.yfx.clinical.dto.FlagEnrichmentRequest;
 import com.yfx.clinical.dto.InterventionDraftResponse;
+import com.yfx.clinical.dto.LabExamReportResponse;
+import com.yfx.clinical.dto.MedicationOrderResponse;
 import com.yfx.clinical.dto.MetricRecordResponse;
+import com.yfx.clinical.dto.PatientDiagnosisResponse;
 import com.yfx.clinical.dto.RawClinicalEventResponse;
 import com.yfx.clinical.entity.EnrichmentReviewItem;
 import com.yfx.clinical.entity.InternalAccessAudit;
 import com.yfx.clinical.entity.MetricRecord;
 import com.yfx.clinical.entity.PatientProfile;
 import com.yfx.clinical.repository.AlertEventRepository;
+import com.yfx.clinical.repository.ClinicalDocumentRepository;
+import com.yfx.clinical.repository.ClinicalEncounterRepository;
 import com.yfx.clinical.repository.DiseaseFeatureSnapshotRepository;
 import com.yfx.clinical.repository.InternalAccessAuditRepository;
+import com.yfx.clinical.repository.LabExamReportRepository;
+import com.yfx.clinical.repository.MedicationOrderRepository;
 import com.yfx.clinical.repository.MetricRecordRepository;
+import com.yfx.clinical.repository.PatientDiagnosisRepository;
 import com.yfx.clinical.repository.PatientProfileRepository;
 import com.yfx.clinical.repository.RawClinicalEventRepository;
+import com.yfx.clinical.service.DataCenterService;
 import com.yfx.clinical.service.InternalClinicalService;
 import com.yfx.clinical.service.InterventionService;
 import com.yfx.clinical.service.MetricIngestionService;
@@ -35,6 +47,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Period;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -72,6 +85,12 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
     private final MetricIngestionService ingestionService;
     private final InterventionService interventionService;
     private final InternalAccessAuditRepository auditRepository;
+    private final ClinicalEncounterRepository encounterRepository;
+    private final PatientDiagnosisRepository diagnosisRepository;
+    private final MedicationOrderRepository medicationRepository;
+    private final LabExamReportRepository reportRepository;
+    private final ClinicalDocumentRepository documentRepository;
+    private final DataCenterService dataCenterService;
 
     /**
      * 全参构造函数，注入全部协作组件与系统配置。
@@ -85,6 +104,12 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
      * @param ingestionService 指标入库核心业务服务
      * @param interventionService 临床干预业务服务
      * @param auditRepository 访问审计日志仓库
+     * @param encounterRepository 就诊记录仓储
+     * @param diagnosisRepository 诊断记录仓储
+     * @param medicationRepository 用药医嘱仓储
+     * @param reportRepository 检验检查报告仓储
+     * @param documentRepository 病历文书仓储
+     * @param dataCenterService 临床数据中心业务服务
      */
     public InternalClinicalServiceImpl(
             @Value("${yfx.internal.service-token}") String expectedToken,
@@ -95,7 +120,13 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
             RawClinicalEventRepository rawRepository,
             MetricIngestionService ingestionService,
             InterventionService interventionService,
-            InternalAccessAuditRepository auditRepository) {
+            InternalAccessAuditRepository auditRepository,
+            ClinicalEncounterRepository encounterRepository,
+            PatientDiagnosisRepository diagnosisRepository,
+            MedicationOrderRepository medicationRepository,
+            LabExamReportRepository reportRepository,
+            ClinicalDocumentRepository documentRepository,
+            DataCenterService dataCenterService) {
         this.expectedToken = expectedToken;
         this.profileRepository = profileRepository;
         this.metricRepository = metricRepository;
@@ -105,6 +136,12 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
         this.ingestionService = ingestionService;
         this.interventionService = interventionService;
         this.auditRepository = auditRepository;
+        this.encounterRepository = encounterRepository;
+        this.diagnosisRepository = diagnosisRepository;
+        this.medicationRepository = medicationRepository;
+        this.reportRepository = reportRepository;
+        this.documentRepository = documentRepository;
+        this.dataCenterService = dataCenterService;
     }
 
     private void verifyCallerContext(String token, String role, String actorId) {
@@ -158,6 +195,33 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
                 .map(AlertEventResponse::from)
                 .toList();
 
+        List<ClinicalEncounterResponse> encounters = encounterRepository.findByPatientIdOrderByVisitAtDesc(patient.getId())
+                .stream()
+                .map(ClinicalEncounterResponse::deidentifiedFrom)
+                .toList();
+
+        List<PatientDiagnosisResponse> diagnoses = diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(patient.getId())
+                .stream()
+                .map(PatientDiagnosisResponse::from)
+                .toList();
+
+        List<MedicationOrderResponse> medications = medicationRepository.findByPatientIdOrderByStartDateDesc(patient.getId())
+                .stream()
+                .map(MedicationOrderResponse::from)
+                .toList();
+
+        List<LabExamReportResponse> recentReports = reportRepository.findTop20ByPatientIdOrderByReportedAtDesc(patient.getId())
+                .stream()
+                .map(LabExamReportResponse::from)
+                .toList();
+
+        List<ClinicalDocumentResponse> clinicalNoteSummaries = documentRepository.findByPatientIdOrderByAuthoredAtDesc(patient.getId())
+                .stream()
+                .map(ClinicalDocumentResponse::from)
+                .toList();
+
+        int dataQualityScore = dataCenterService.computePatientQuality(patient.getId()).score();
+
         return new DeidentifiedPatientSummaryResponse(
                 patient.getPatientPseudoId(),
                 patient.getGender(),
@@ -165,7 +229,13 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
                 patient.getBaselineJson(),
                 snapshots,
                 recentMetrics,
-                pendingAlerts
+                pendingAlerts,
+                encounters,
+                diagnoses,
+                medications,
+                recentReports,
+                clinicalNoteSummaries,
+                dataQualityScore
         );
     }
 
@@ -241,5 +311,23 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
                 request.evidenceExcerpt()
         );
         return EnrichmentReviewItemResponse.from(item);
+    }
+
+    @Override
+    public Map<String, Object> commitBundle(CommitClinicalBundleRequest request, String token, String role, String actorId) {
+        verifyCallerContext(token, role, actorId);
+        verifyDoctorOrSystemRole(role);
+
+        Long auditTargetPatientId = request.patientId();
+        if (auditTargetPatientId == null && request.patientPseudoId() != null) {
+            auditTargetPatientId = profileRepository.findByPatientPseudoId(request.patientPseudoId())
+                    .map(PatientProfile::getId)
+                    .orElse(null);
+        }
+
+        InternalAccessAudit audit = new InternalAccessAudit(role, actorId, "/internal/v1/datacenter/commit-bundle", auditTargetPatientId);
+        auditRepository.save(audit);
+
+        return dataCenterService.commitBundle(request);
     }
 }

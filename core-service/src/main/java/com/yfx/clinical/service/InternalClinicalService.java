@@ -1,5 +1,6 @@
 package com.yfx.clinical.service;
 
+import com.yfx.clinical.dto.CommitClinicalBundleRequest;
 import com.yfx.clinical.dto.CommitEnrichmentRequest;
 import com.yfx.clinical.dto.CreateDraftRequest;
 import com.yfx.clinical.dto.DeidentifiedPatientSummaryResponse;
@@ -10,6 +11,7 @@ import com.yfx.clinical.dto.MetricRecordResponse;
 import com.yfx.clinical.dto.RawClinicalEventResponse;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 内部脱敏临床数据安全网关服务接口。
@@ -70,4 +72,15 @@ public interface InternalClinicalService {
      * @return 待人工审核条目响应 DTO
      */
     EnrichmentReviewItemResponse flagEnrichment(FlagEnrichmentRequest request, String token, String role, String actorId);
+
+    /**
+     * 内部服务原子提交全维临床数据包，自动关联就诊并触发诊断专病筛查与指标超限预警。
+     *
+     * @param request 临床数据包提交请求
+     * @param token 内部服务令牌
+     * @param role 访问者角色（仅允许 DOCTOR 或 SYSTEM）
+     * @param actorId 访问者唯一标识
+     * @return 提交结果元数据字典
+     */
+    Map<String, Object> commitBundle(CommitClinicalBundleRequest request, String token, String role, String actorId);
 }

@@ -1,0 +1,269 @@
+package com.yfx.clinical.service;
+
+import com.yfx.clinical.dto.CommitClinicalBundleRequest;
+import com.yfx.clinical.dto.DataCenterOverviewResponse;
+import com.yfx.clinical.dto.PatientDataQualityResponse;
+import com.yfx.clinical.dto.PatientDossierResponse;
+import com.yfx.clinical.entity.AlertEvent;
+import com.yfx.clinical.entity.ClinicalEncounter;
+import com.yfx.clinical.entity.PatientEnrollment;
+import com.yfx.clinical.entity.PatientProfile;
+import com.yfx.clinical.repository.AlertEventRepository;
+import com.yfx.clinical.repository.ClinicalDocumentRepository;
+import com.yfx.clinical.repository.ClinicalEncounterRepository;
+import com.yfx.clinical.repository.LabExamReportRepository;
+import com.yfx.clinical.repository.MedicationOrderRepository;
+import com.yfx.clinical.repository.PatientDiagnosisRepository;
+import com.yfx.clinical.repository.PatientEnrollmentRepository;
+import com.yfx.clinical.repository.PatientProfileRepository;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 医疗 AI 数据中心核心业务服务集成测试。
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Transactional
+class DataCenterServiceTest {
+
+    @Autowired
+    private DataCenterService dataCenterService;
+
+    @Autowired
+    private PatientEnrollmentService patientEnrollmentService;
+
+    @Autowired
+    private PatientProfileRepository patientProfileRepository;
+
+    @Autowired
+    private ClinicalEncounterRepository encounterRepository;
+
+    @Autowired
+    private PatientDiagnosisRepository diagnosisRepository;
+
+    @Autowired
+    private MedicationOrderRepository medicationRepository;
+
+    @Autowired
+    private LabExamReportRepository reportRepository;
+
+    @Autowired
+    private ClinicalDocumentRepository documentRepository;
+
+    @Autowired
+    private PatientEnrollmentRepository enrollmentRepository;
+
+    @Autowired
+    private AlertEventRepository alertEventRepository;
+
+    @Test
+    @DisplayName("测试单患者数据质量评分：满分100分与各维度权重明细及缺失提示")
+    void testComputePatientQualityWeightsAndMissingDomains() {
+        // 1. 新建基础患者（仅有基线信息）
+        PatientProfile p1 = patientEnrollmentService.createPatient(
+                "P-DC-001", "张质量", "M", LocalDate.of(1980, 1, 1), "13900000001", "{\"bmi\":24.5}"
+        );
+
+        PatientDataQualityResponse q1 = dataCenterService.computePatientQuality(p1.getId());
+        assertThat(q1.patientId()).isEqualTo(p1.getId());
+        assertThat(q1.baselineScore()).isEqualTo(15);
+        assertThat(q1.encounterScore()).isEqualTo(0);
+        assertThat(q1.diagnosisScore()).isEqualTo(0);
+        assertThat(q1.medicationScore()).isEqualTo(0);
+        assertThat(q1.reportScore()).isEqualTo(0);
+        assertThat(q1.metricScore()).isEqualTo(0);
+        assertThat(q1.score()).isEqualTo(15);
+        assertThat(q1.missingDomains()).containsExactlyInAnyOrder(
+                "缺少就诊记录", "缺少诊断记录", "缺少用药医嘱", "缺少检验检查报告", "缺少监测指标"
+        );
+
+        // 2. 新建全维就诊数据并测试满分100分
+        CommitClinicalBundleRequest bundle = new CommitClinicalBundleRequest(
+                p1.getId(),
+                p1.getPatientPseudoId(),
+                new CommitClinicalBundleRequest.EncounterRequest(
+                        "ENC-001", "OUTPATIENT", "内分泌科", "李医生",
+                        LocalDateTime.of(2026, 11, 29, 9, 0),
+                        null, "口干多饮伴体重下降1月", null
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "E11.2", "2型糖尿病性肾病", "PRIMARY",
+                                LocalDateTime.of(2026, 11, 29, 9, 30), "CONFIRMED", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "格华止", "二甲双胍片", "0.5g", "Tid", "口服",
+                                LocalDate.of(2026, 11, 29), null, "ACTIVE", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "LAB", "生化检验报告", "空腹血糖明显偏高", "[]",
+                                LocalDateTime.of(2026, 11, 29, 10, 0), "CRITICAL", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "OUTPATIENT_NOTE", "门诊病历记录", "患者近1月口干、多饮多尿显著...",
+                                "{}", LocalDateTime.of(2026, 11, 29, 9, 45), null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.MetricRequest(
+                                "T2DM", null, "HIS_LIS", "FBG", "mmol/L",
+                                18.5, LocalDateTime.of(2026, 11, 29, 9, 15), "HIS", "DOCTOR", "{}"
+                        )
+                ),
+                null,
+                "BATCH-001"
+        );
+
+        Map<String, Object> result = dataCenterService.commitBundle(bundle);
+        assertThat(result.get("success")).isEqualTo(true);
+
+        PatientDataQualityResponse qFull = dataCenterService.computePatientQuality(p1.getId());
+        assertThat(qFull.score()).isEqualTo(100);
+        assertThat(qFull.baselineScore()).isEqualTo(15);
+        assertThat(qFull.encounterScore()).isEqualTo(15);
+        assertThat(qFull.diagnosisScore()).isEqualTo(20);
+        assertThat(qFull.medicationScore()).isEqualTo(20);
+        assertThat(qFull.reportScore()).isEqualTo(15);
+        assertThat(qFull.metricScore()).isEqualTo(15);
+        assertThat(qFull.missingDomains()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("测试 commitBundle 原子落库、诊断自动触发专病入组及指标超限触发预警")
+    void testCommitBundleAtomicPersistenceScreeningAndAlerts() {
+        PatientProfile p = patientEnrollmentService.createPatient(
+                "P-DC-002", "王共病", "F", LocalDate.of(1975, 5, 20), "13900000002", "{}"
+        );
+
+        CommitClinicalBundleRequest bundle = new CommitClinicalBundleRequest(
+                p.getId(),
+                p.getPatientPseudoId(),
+                new CommitClinicalBundleRequest.EncounterRequest(
+                        "ENC-002", "INPATIENT", "肾内科", "赵主任",
+                        LocalDateTime.of(2026, 11, 28, 8, 0),
+                        LocalDateTime.of(2026, 11, 29, 14, 0), "双下肢浮肿2周", null
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "E11.2", "2型糖尿病性肾病", "PRIMARY",
+                                LocalDateTime.of(2026, 11, 28, 9, 0), "CONFIRMED", null
+                        ),
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "N18.3", "慢性肾脏病3期", "COMORBIDITY",
+                                LocalDateTime.of(2026, 11, 28, 9, 10), "CONFIRMED", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "科素亚", "氯沙坦钾片", "50mg", "Qd", "口服",
+                                LocalDate.of(2026, 11, 28), null, "ACTIVE", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "LAB", "肾功能检验报告单", "eGFR降低，血肌酐轻度升高", "[]",
+                                LocalDateTime.of(2026, 11, 28, 10, 0), "ABNORMAL", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "ADMISSION", "入院记录", "主诉双下肢水肿2周...",
+                                "{}", LocalDateTime.of(2026, 11, 28, 8, 30), null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.MetricRequest(
+                                "T2DM", null, "HIS_LIS", "FBG", "mmol/L",
+                                19.2, LocalDateTime.of(2026, 11, 28, 8, 15), "HIS", "DOCTOR", "{}"
+                        )
+                ),
+                null,
+                "BATCH-002"
+        );
+
+        Map<String, Object> commitRes = dataCenterService.commitBundle(bundle);
+        assertThat(commitRes.get("success")).isEqualTo(true);
+        assertThat(commitRes.get("diagnosesCount")).isEqualTo(2);
+
+        // 验证持久化
+        assertThat(encounterRepository.findByPatientIdOrderByVisitAtDesc(p.getId())).hasSize(1);
+        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(2);
+        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(1);
+        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(1);
+        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(1);
+
+        // 验证 ICD-10 自动触发 CANDIDATE 专病入组：E11 触发 T2DM，N18 触发 CKD
+        List<PatientEnrollment> enrollments = enrollmentRepository.findByPatientId(p.getId());
+        assertThat(enrollments).hasSize(2);
+        assertThat(enrollments).allMatch(e -> PatientEnrollment.STATUS_CANDIDATE.equals(e.getScreeningStatus()));
+
+        // 验证 19.2 mmol/L (高于 critical_high 16.7) 自动产生 CRITICAL 预警
+        List<AlertEvent> alerts = alertEventRepository.findByPatientIdAndStatus(p.getId(), "PENDING");
+        assertThat(alerts).isNotEmpty();
+        assertThat(alerts.get(0).getSeverity()).isEqualTo("CRITICAL");
+    }
+
+    @Test
+    @DisplayName("测试患者全维档案获取与全库质量大盘汇总")
+    void testGetPatientDossierAndOverview() {
+        PatientProfile p = patientEnrollmentService.createPatient(
+                "P-DC-003", "全维查询", "M", LocalDate.of(1985, 3, 15), "13900000003", "{}"
+        );
+
+        CommitClinicalBundleRequest bundle = new CommitClinicalBundleRequest(
+                p.getId(),
+                p.getPatientPseudoId(),
+                new CommitClinicalBundleRequest.EncounterRequest(
+                        "ENC-003", "OUTPATIENT", "心内科", "钱医生",
+                        LocalDateTime.of(2026, 11, 25, 10, 0),
+                        null, "阵发性心悸3天", null
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "I10", "原发性高血压", "PRIMARY",
+                                LocalDateTime.of(2026, 11, 25, 10, 30), "CONFIRMED", null
+                        )
+                ),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                null,
+                "BATCH-003"
+        );
+        dataCenterService.commitBundle(bundle);
+
+        PatientDossierResponse dossier = dataCenterService.getPatientDossier(p.getId());
+        assertThat(dossier.patient().id()).isEqualTo(p.getId());
+        assertThat(dossier.encounters()).hasSize(1);
+        assertThat(dossier.diagnoses()).hasSize(1);
+        assertThat(dossier.quality().score()).isGreaterThan(0);
+
+        DataCenterOverviewResponse overview = dataCenterService.getOverview();
+        assertThat(overview.totalPatients()).isGreaterThanOrEqualTo(1);
+        assertThat(overview.totalEncounters()).isGreaterThanOrEqualTo(1);
+        assertThat(overview.totalDiagnoses()).isGreaterThanOrEqualTo(1);
+        assertThat(overview.averageQualityScore()).isGreaterThan(0.0);
+
+        List<PatientDataQualityResponse> allQuality = dataCenterService.getAllPatientsQuality();
+        assertThat(allQuality).isNotEmpty();
+    }
+}

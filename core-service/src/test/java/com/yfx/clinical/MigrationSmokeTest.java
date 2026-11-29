@@ -53,7 +53,9 @@ class MigrationSmokeTest {
                 "raw_clinical_event", "enrichment_review_queue", "patient_profile", "patient_enrollment",
                 "metric_record", "disease_feature_snapshot", "alert_event", "intervention_draft",
                 "research_project", "research_crf_template", "research_subject", "research_crf_record",
-                "research_audit_log", "internal_access_audit"
+                "research_audit_log", "internal_access_audit",
+                "clinical_encounter", "patient_diagnosis", "medication_order", "lab_exam_report",
+                "clinical_document", "data_source_connector", "data_ingestion_batch"
         );
 
         for (String table : tables) {

@@ -1,5 +1,6 @@
 package com.yfx.clinical.controller;
 
+import com.yfx.clinical.dto.CommitClinicalBundleRequest;
 import com.yfx.clinical.dto.CommitEnrichmentRequest;
 import com.yfx.clinical.dto.CreateDraftRequest;
 import com.yfx.clinical.dto.DeidentifiedPatientSummaryResponse;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * 内部脱敏临床数据安全网关控制器。
@@ -129,5 +131,23 @@ public class InternalClinicalController {
             @RequestHeader(value = HEADER_ACTOR_ROLE, required = false) String role,
             @RequestHeader(value = HEADER_ACTOR_ID, required = false) String actorId) {
         return internalClinicalService.flagEnrichment(req, token, role, actorId);
+    }
+
+    /**
+     * 内部服务提交全维临床数据包（就诊、诊断、用药、检验、病历、指标）。
+     *
+     * @param req 全维临床数据包提交请求
+     * @param token 内部服务令牌
+     * @param role 访问者角色（仅允许 DOCTOR 或 SYSTEM）
+     * @param actorId 访问者唯一标识
+     * @return 提交结果元数据字典
+     */
+    @PostMapping("/datacenter/commit-bundle")
+    public Map<String, Object> commitBundle(
+            @Valid @RequestBody CommitClinicalBundleRequest req,
+            @RequestHeader(value = HEADER_INTERNAL_TOKEN, required = false) String token,
+            @RequestHeader(value = HEADER_ACTOR_ROLE, required = false) String role,
+            @RequestHeader(value = HEADER_ACTOR_ID, required = false) String actorId) {
+        return internalClinicalService.commitBundle(req, token, role, actorId);
     }
 }
