@@ -2,6 +2,7 @@
 import { computed, getCurrentInstance } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
+import { SwitchButton } from "@element-plus/icons-vue";
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -32,10 +33,10 @@ function handleLogout() {
 </script>
 
 <template>
-  <div class="doctor-layout">
-    <header class="doctor-header">
+  <el-container class="doctor-layout">
+    <el-header class="doctor-header" height="64px">
       <div class="brand">
-        <span class="brand-badge">专病工作台</span>
+        <el-tag type="primary" effect="dark" class="brand-badge">专病工作台</el-tag>
         <h1 class="brand-title">专病大模型临床科研平台</h1>
       </div>
 
@@ -53,24 +54,27 @@ function handleLogout() {
 
       <div class="user-profile">
         <div class="user-info">
-          <span class="user-role-badge">主治医师</span>
+          <el-tag type="info" size="small" class="user-role-badge">主治医师</el-tag>
           <span class="user-name">{{ doctorName }}</span>
         </div>
-        <button
-          type="button"
+        <el-button
+          type="danger"
+          plain
+          size="small"
           class="logout-btn"
           data-testid="logout-btn"
+          :icon="SwitchButton"
           @click="handleLogout"
         >
           退出
-        </button>
+        </el-button>
       </div>
-    </header>
+    </el-header>
 
-    <main class="doctor-main">
+    <el-main class="doctor-main">
       <router-view />
-    </main>
-  </div>
+    </el-main>
+  </el-container>
 </template>
 
 <style scoped>
@@ -82,7 +86,6 @@ function handleLogout() {
 }
 
 .doctor-header {
-  height: 64px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   padding: 0 24px;
@@ -102,12 +105,7 @@ function handleLogout() {
 }
 
 .brand-badge {
-  background: var(--primary);
-  color: #ffffff;
-  font-size: 11px;
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: var(--radius-sm);
   letter-spacing: 0.5px;
 }
 
@@ -155,33 +153,10 @@ function handleLogout() {
   gap: 8px;
 }
 
-.user-role-badge {
-  font-size: 12px;
-  color: var(--primary);
-  background: var(--primary-light);
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
 .user-name {
   font-size: 14px;
   font-weight: 500;
   color: var(--text);
-}
-
-.logout-btn {
-  background: transparent;
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  padding: 6px 12px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-}
-
-.logout-btn:hover {
-  background: var(--danger-light);
-  color: var(--danger);
-  border-color: var(--danger);
 }
 
 .doctor-main {

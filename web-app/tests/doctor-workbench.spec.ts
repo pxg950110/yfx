@@ -211,6 +211,41 @@ describe("Doctor Workbench Suite", () => {
         approved: true,
       }));
     });
+
+    it("renders error state when patient is not found and avoids silent fallback", async () => {
+      vi.spyOn(clinicalApi, "listPatients").mockResolvedValue([
+        {
+          id: 1,
+          patientNo: "P001",
+          patientPseudoId: "PSEUDO-1",
+          name: "王建国",
+          gender: "M",
+          birthDate: "1958-05-12",
+          phoneMasked: "139****1234",
+          baselineJson: "{}",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ]);
+      vi.spyOn(clinicalApi, "listInterventions").mockResolvedValue([]);
+
+      const router = createAppRouter(createMemoryHistory());
+      await router.push("/doctor/patients/999");
+      await router.isReady();
+
+      const wrapper = mount(Patient360View, {
+        global: {
+          plugins: [router],
+          stubs: {
+            CopilotDrawer: true,
+          },
+        },
+      });
+      await flushPromises();
+
+      expect(wrapper.text()).toContain("未找到对应患者档案");
+      expect(wrapper.text()).not.toContain("王建国");
+      expect(wrapper.text()).not.toContain("P001");
+    });
   });
 
   describe("MetricTrendChart", () => {
@@ -303,6 +338,7 @@ describe("Doctor Workbench Suite", () => {
           diseaseCode: "T2DM",
         },
       });
+      await flushPromises();
 
       await wrapper.find('[data-testid="copilot-input"]').setValue("分析患者血糖");
       await wrapper.find('[data-testid="copilot-send-btn"]').trigger("click");
@@ -321,6 +357,75 @@ describe("Doctor Workbench Suite", () => {
 
       expect(searchSpy).toHaveBeenCalled();
       expect(wrapper.text()).toContain("2026 ADA 糖尿病医学诊疗标准");
+    });
+
+    it("aborts stream when closed or unmounted mid-stream", async () => {
+      vi.spyOn(aiApi, "createAgentRun").mockResolvedValue({
+        id: 99,
+        status: "RUNNING",
+        short_circuited: false,
+      });
+
+      let capturedSignal: AbortSignal | undefined;
+      vi.spyOn(aiApi, "streamAgentRun").mockImplementation(async (_runId, _onFrame, options) => {
+        capturedSignal = options?.signal;
+        return new Promise(() => {
+          // keep pending until aborted
+        });
+      });
+
+      const wrapper = mount(CopilotDrawer, {
+        props: {
+          visible: true,
+          patientId: 1,
+          diseaseCode: "T2DM",
+        },
+      });
+      await flushPromises();
+
+      await wrapper.find('[data-testid="copilot-input"]').setValue("查询用药禁忌");
+      await wrapper.find('[data-testid="copilot-send-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+
+      // Trigger close
+      await wrapper.find(".close-btn").trigger("click");
+      expect(capturedSignal?.aborted).toBe(true);
+    });
+
+    it("aborts stream when unmounted mid-stream", async () => {
+      vi.spyOn(aiApi, "createAgentRun").mockResolvedValue({
+        id: 100,
+        status: "RUNNING",
+        short_circuited: false,
+      });
+
+      let capturedSignal: AbortSignal | undefined;
+      vi.spyOn(aiApi, "streamAgentRun").mockImplementation(async (_runId, _onFrame, options) => {
+        capturedSignal = options?.signal;
+        return new Promise(() => {});
+      });
+
+      const wrapper = mount(CopilotDrawer, {
+        props: {
+          visible: true,
+          patientId: 1,
+          diseaseCode: "T2DM",
+        },
+      });
+      await flushPromises();
+
+      await wrapper.find('[data-testid="copilot-input"]').setValue("分析运动风险");
+      await wrapper.find('[data-testid="copilot-send-btn"]').trigger("click");
+      await flushPromises();
+
+      expect(capturedSignal).toBeDefined();
+      expect(capturedSignal?.aborted).toBe(false);
+
+      wrapper.unmount();
+      expect(capturedSignal?.aborted).toBe(true);
     });
   });
 

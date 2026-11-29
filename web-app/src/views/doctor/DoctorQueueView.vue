@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted, reactive } from "vue";
+import { ElMessage } from "element-plus";
+import { Refresh, ArrowRight } from "@element-plus/icons-vue";
 import {
   clinicalApi,
   type AlertEventResponse,
@@ -58,6 +60,7 @@ async function loadData() {
     });
   } catch (err: any) {
     errorMessage.value = err.message || "加载队列数据失败";
+    ElMessage.error(errorMessage.value);
   } finally {
     loading.value = false;
   }
@@ -67,8 +70,9 @@ async function handleConfirmEnrollment(candidateId: number) {
   try {
     await clinicalApi.confirmEnrollment(candidateId, { customTargetsJson: "{}" });
     candidates.value = candidates.value.filter((c) => c.id !== candidateId);
+    ElMessage.success("患者入组确认成功");
   } catch (err: any) {
-    alert("确认入组失败: " + (err.message || "未知错误"));
+    ElMessage.error("确认入组失败: " + (err.message || "未知错误"));
   }
 }
 
@@ -87,8 +91,9 @@ async function handleApproveReview(item: EnrichmentReviewItemResponse) {
       unit: form.unit,
     });
     reviews.value = reviews.value.filter((r) => r.id !== item.id);
+    ElMessage.success("数据治理提取审核通过");
   } catch (err: any) {
-    alert("审核通过失败: " + (err.message || "未知错误"));
+    ElMessage.error("审核通过失败: " + (err.message || "未知错误"));
   }
 }
 
@@ -114,28 +119,37 @@ onMounted(() => {
         <h2 class="view-title">医生工作台 — 患者队列与审核</h2>
         <p class="view-subtitle">实时危急预警、筛查待入组患者、全病程队列及 AI 数据治理审核池</p>
       </div>
-      <button type="button" class="refresh-btn" @click="loadData">
+      <el-button
+        type="default"
+        class="refresh-btn"
+        :icon="Refresh"
+        :loading="loading"
+        @click="loadData"
+      >
         刷新数据
-      </button>
+      </el-button>
     </div>
 
-    <div v-if="loading" class="state-banner loading">
-      正在加载工作台队列数据...
-    </div>
+    <el-alert
+      v-if="errorMessage"
+      type="error"
+      :title="errorMessage"
+      show-icon
+      :closable="false"
+      class="state-alert"
+    />
 
-    <div v-else-if="errorMessage" class="state-banner error">
-      {{ errorMessage }}
-    </div>
-
-    <div v-else class="queue-grid">
+    <div v-loading="loading" class="queue-grid">
       <!-- Section 1: Pending Alerts -->
-      <section class="queue-card alerts-section">
-        <div class="card-header">
-          <div class="header-left">
-            <span class="section-badge danger-badge">危急预警</span>
-            <h3>待处置预警中心 ({{ alerts.length }})</h3>
+      <el-card class="queue-card alerts-section" shadow="never">
+        <template #header>
+          <div class="card-header">
+            <div class="header-left">
+              <el-tag type="danger" effect="dark" class="section-badge">危急预警</el-tag>
+              <h3>待处置预警中心 ({{ alerts.length }})</h3>
+            </div>
           </div>
-        </div>
+        </template>
 
         <div v-if="alerts.length === 0" class="empty-state">
           暂无待处置临床预警
@@ -149,14 +163,18 @@ onMounted(() => {
             :class="{ 'alert-critical': alert.severity === 'CRITICAL' }"
           >
             <div class="alert-top">
-              <span
+              <el-tag
+                :type="alert.severity === 'CRITICAL' ? 'danger' : 'warning'"
+                effect="dark"
+                size="small"
                 class="severity-badge"
-                :class="'severity-' + alert.severity.toLowerCase()"
               >
                 {{ alert.severity }}
-              </span>
+              </el-tag>
               <span class="rule-code">{{ alert.ruleCode }}</span>
-              <span class="patient-tag">患者 ID: {{ alert.patientId }}</span>
+              <el-tag size="small" type="info" effect="plain" class="patient-tag">
+                患者 ID: {{ alert.patientId }}
+              </el-tag>
             </div>
             <p class="alert-message">{{ alert.message }}</p>
             <div class="alert-footer">
@@ -164,21 +182,23 @@ onMounted(() => {
                 :to="`/doctor/patients/${alert.patientId}`"
                 class="action-link"
               >
-                查看患者 360 &rarr;
+                查看患者 360 <el-icon><ArrowRight /></el-icon>
               </router-link>
             </div>
           </div>
         </div>
-      </section>
+      </el-card>
 
       <!-- Section 2: Screening Candidates -->
-      <section class="queue-card candidates-section">
-        <div class="card-header">
-          <div class="header-left">
-            <span class="section-badge warning-badge">智能初筛</span>
-            <h3>专病筛查待入组患者 ({{ candidates.length }})</h3>
+      <el-card class="queue-card candidates-section" shadow="never">
+        <template #header>
+          <div class="card-header">
+            <div class="header-left">
+              <el-tag type="warning" effect="dark" class="section-badge">智能初筛</el-tag>
+              <h3>专病筛查待入组患者 ({{ candidates.length }})</h3>
+            </div>
           </div>
-        </div>
+        </template>
 
         <div v-if="candidates.length === 0" class="empty-state">
           暂无初筛候选患者
@@ -195,27 +215,30 @@ onMounted(() => {
               <div class="cand-reason">{{ cand.screeningReason }}</div>
             </div>
             <div class="cand-actions">
-              <button
-                type="button"
+              <el-button
+                type="primary"
+                size="small"
                 class="btn-confirm-enroll"
                 :data-testid="`confirm-enrollment-${cand.id}`"
                 @click="handleConfirmEnrollment(cand.id)"
               >
                 确认入组
-              </button>
+              </el-button>
             </div>
           </div>
         </div>
-      </section>
+      </el-card>
 
       <!-- Section 3: AI Data Enrichment Review Pool -->
-      <section class="queue-card reviews-section">
-        <div class="card-header">
-          <div class="header-left">
-            <span class="section-badge ai-badge">AI 治理</span>
-            <h3>非结构化数据富化审核池 ({{ reviews.length }})</h3>
+      <el-card class="queue-card reviews-section" shadow="never">
+        <template #header>
+          <div class="card-header">
+            <div class="header-left">
+              <el-tag color="#ede9fe" style="color: #7c3aed; border: none;" class="section-badge">AI 治理</el-tag>
+              <h3>非结构化数据富化审核池 ({{ reviews.length }})</h3>
+            </div>
           </div>
-        </div>
+        </template>
 
         <div v-if="reviews.length === 0" class="empty-state">
           所有提取事件已完成专家复核
@@ -229,20 +252,22 @@ onMounted(() => {
           >
             <div class="review-header">
               <div class="review-meta">
-                <span class="disease-tag">{{ item.diseaseCode }}</span>
+                <el-tag size="small" type="primary" effect="plain">{{ item.diseaseCode }}</el-tag>
                 <span class="patient-id">患者 ID: {{ item.patientId }}</span>
-                <span class="confidence-tag">
+                <el-tag size="small" type="success" effect="plain">
                   置信度: {{ (item.confidence * 100).toFixed(0) }}%
-                </span>
+                </el-tag>
               </div>
               <div class="tag-chips">
-                <span
+                <el-tag
                   v-for="(tag, tIdx) in parseTags(item.inferredTagsJson)"
                   :key="tIdx"
+                  size="small"
+                  type="info"
                   class="tag-chip"
                 >
                   {{ tag }}
-                </span>
+                </el-tag>
               </div>
             </div>
 
@@ -255,54 +280,55 @@ onMounted(() => {
             <div v-if="reviewForms[item.id]" class="review-form-row">
               <div class="input-group">
                 <label>指标代码</label>
-                <input
+                <el-input
                   v-model="reviewForms[item.id].metricCode"
-                  type="text"
-                  class="form-input"
+                  size="small"
                   placeholder="如 sbp / fbg"
                 />
               </div>
               <div class="input-group">
                 <label>确认数值</label>
-                <input
+                <el-input
                   v-model="reviewForms[item.id].confirmedValue"
                   type="number"
                   step="any"
-                  class="form-input"
+                  size="small"
                 />
               </div>
               <div class="input-group">
                 <label>单位</label>
-                <input
+                <el-input
                   v-model="reviewForms[item.id].unit"
-                  type="text"
-                  class="form-input"
+                  size="small"
                   placeholder="如 mmHg / mmol/L"
                 />
               </div>
               <div class="form-actions">
-                <button
-                  type="button"
+                <el-button
+                  type="success"
+                  size="small"
                   class="btn-approve-review"
                   :data-testid="`approve-review-${item.id}`"
                   @click="handleApproveReview(item)"
                 >
                   审核通过
-                </button>
+                </el-button>
               </div>
             </div>
           </div>
         </div>
-      </section>
+      </el-card>
 
       <!-- Section 4: Patient Queue Table -->
-      <section class="queue-card patients-section">
-        <div class="card-header">
-          <div class="header-left">
-            <span class="section-badge primary-badge">随访队列</span>
-            <h3>专病患者全景队列 ({{ patients.length }})</h3>
+      <el-card class="queue-card patients-section" shadow="never">
+        <template #header>
+          <div class="card-header">
+            <div class="header-left">
+              <el-tag type="primary" effect="plain" class="section-badge">随访队列</el-tag>
+              <h3>专病患者全景队列 ({{ patients.length }})</h3>
+            </div>
           </div>
-        </div>
+        </template>
 
         <div v-if="patients.length === 0" class="empty-state">
           暂无在管患者
@@ -339,7 +365,7 @@ onMounted(() => {
             </tbody>
           </table>
         </div>
-      </section>
+      </el-card>
     </div>
   </div>
 </template>
@@ -369,38 +395,6 @@ onMounted(() => {
   margin-top: 4px;
 }
 
-.refresh-btn {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  padding: 8px 16px;
-  border-radius: var(--radius-sm);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--text);
-}
-
-.refresh-btn:hover {
-  background: var(--surface-hover);
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
-.state-banner {
-  padding: 16px;
-  border-radius: var(--radius-sm);
-  font-size: 14px;
-}
-
-.state-banner.loading {
-  background: var(--primary-light);
-  color: var(--primary-hover);
-}
-
-.state-banner.error {
-  background: var(--danger-light);
-  color: var(--danger);
-}
-
 .queue-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -414,14 +408,9 @@ onMounted(() => {
 }
 
 .queue-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  padding: 20px;
-  box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 16px;
 }
 
 .patients-section {
@@ -444,33 +433,12 @@ onMounted(() => {
   font-size: 16px;
   font-weight: 600;
   color: var(--text);
+  margin: 0;
 }
 
 .section-badge {
   font-size: 11px;
   font-weight: 600;
-  padding: 3px 8px;
-  border-radius: 4px;
-}
-
-.danger-badge {
-  background: var(--danger-light);
-  color: var(--danger);
-}
-
-.warning-badge {
-  background: #fef3c7;
-  color: #d97706;
-}
-
-.ai-badge {
-  background: #ede9fe;
-  color: #7c3aed;
-}
-
-.primary-badge {
-  background: var(--primary-light);
-  color: var(--primary);
 }
 
 .empty-state {
@@ -511,35 +479,10 @@ onMounted(() => {
   gap: 8px;
 }
 
-.severity-badge {
-  font-size: 10px;
-  font-weight: 700;
-  padding: 2px 6px;
-  border-radius: 3px;
-}
-
-.severity-critical {
-  background: var(--danger);
-  color: #ffffff;
-}
-
-.severity-warning {
-  background: #f59e0b;
-  color: #ffffff;
-}
-
 .rule-code {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
-}
-
-.patient-tag {
-  font-size: 11px;
-  color: var(--text-muted);
-  background: var(--bg);
-  padding: 1px 6px;
-  border-radius: 3px;
 }
 
 .alert-message {
@@ -557,6 +500,9 @@ onMounted(() => {
   font-size: 12px;
   color: var(--primary);
   font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 /* Candidate List */
@@ -586,20 +532,6 @@ onMounted(() => {
   font-size: 12px;
   color: var(--text-muted);
   margin-top: 2px;
-}
-
-.btn-confirm-enroll {
-  background: var(--primary);
-  color: #ffffff;
-  padding: 6px 14px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.btn-confirm-enroll:hover {
-  background: var(--primary-hover);
 }
 
 /* AI Review List */
@@ -633,40 +565,14 @@ onMounted(() => {
   gap: 8px;
 }
 
-.disease-tag {
-  background: #ede9fe;
-  color: #6d28d9;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 6px;
-  border-radius: 4px;
-}
-
 .patient-id {
   font-size: 12px;
   color: var(--text-muted);
 }
 
-.confidence-tag {
-  font-size: 11px;
-  background: var(--success-light);
-  color: var(--success);
-  padding: 2px 6px;
-  border-radius: 4px;
-  font-weight: 600;
-}
-
 .tag-chips {
   display: flex;
   gap: 6px;
-}
-
-.tag-chip {
-  font-size: 11px;
-  background: #f1f5f9;
-  color: var(--text);
-  padding: 2px 6px;
-  border-radius: 4px;
 }
 
 .evidence-box {
@@ -713,31 +619,9 @@ onMounted(() => {
   font-weight: 500;
 }
 
-.form-input {
-  padding: 6px 8px;
-  font-size: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-}
-
 .form-actions {
   display: flex;
   align-items: center;
-}
-
-.btn-approve-review {
-  background: var(--success);
-  color: #ffffff;
-  padding: 6px 14px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  height: 31px;
-}
-
-.btn-approve-review:hover {
-  background: #059669;
 }
 
 /* Patient Queue Table */
