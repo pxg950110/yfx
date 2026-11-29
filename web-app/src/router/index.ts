@@ -1,13 +1,6 @@
 import { createRouter, createWebHistory, type RouterHistory, type RouteRecordRaw } from "vue-router";
 import { useAuthStore } from "@/stores/auth";
 
-/**
- * Fallback stub component for routes pending full implementation.
- */
-const Stub = { template: "<div>Loading</div>" };
-
-const loadView = (path: string) => import(/* @vite-ignore */ path).catch(() => Stub);
-
 export const routes: RouteRecordRaw[] = [
   { path: "/", redirect: "/login" },
   { path: "/login", component: () => import("@/views/LoginView.vue") },
@@ -27,11 +20,11 @@ export const routes: RouteRecordRaw[] = [
   {
     path: "/patient",
     meta: { role: "PATIENT" },
-    component: () => loadView("@/layouts/PatientLayout.vue"),
+    component: () => import("@/layouts/PatientLayout.vue"),
     children: [
       { path: "", redirect: "/patient/home" },
-      { path: "home", component: () => loadView("@/views/patient/PatientHomeView.vue") },
-      { path: "chat", component: () => loadView("@/views/patient/PatientChatView.vue") },
+      { path: "home", component: () => import("@/views/patient/PatientHomeView.vue") },
+      { path: "chat", component: () => import("@/views/patient/PatientChatView.vue") },
     ],
   },
 ];

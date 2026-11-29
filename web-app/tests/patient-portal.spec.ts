@@ -1,0 +1,215 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { mount, flushPromises } from "@vue/test-utils";
+import { createPinia, setActivePinia } from "pinia";
+import { createMemoryHistory } from "vue-router";
+import { createAppRouter } from "@/router";
+import PatientChatView from "@/views/patient/PatientChatView.vue";
+import PatientHomeView from "@/views/patient/PatientHomeView.vue";
+import PatientLayout from "@/layouts/PatientLayout.vue";
+import { parseNaturalLanguageMetric } from "@/utils/metricParser";
+import { clinicalApi } from "@/api/clinical";
+import { aiApi } from "@/api/ai";
+import { useAuthStore } from "@/stores/auth";
+
+describe("parseNaturalLanguageMetric", () => {
+  it("parses fasting glucose correctly", () => {
+    const res = parseNaturalLanguageMetric("今早空腹血糖 7.8");
+    expect(res).not.toBeNull();
+    expect(res?.metricCode).toBe("fasting_glucose");
+    expect(res?.value).toBe(7.8);
+    expect(res?.unit).toBe("mmol/L");
+  });
+
+  it("parses postprandial glucose correctly", () => {
+    const res = parseNaturalLanguageMetric("餐后血糖 9.6");
+    expect(res).not.toBeNull();
+    expect(res?.metricCode).toBe("postprandial_glucose");
+    expect(res?.value).toBe(9.6);
+    expect(res?.unit).toBe("mmol/L");
+  });
+
+  it("parses HbA1c correctly", () => {
+    const res = parseNaturalLanguageMetric("糖化 7.2");
+    expect(res).not.toBeNull();
+    expect(res?.metricCode).toBe("hba1c");
+    expect(res?.value).toBe(7.2);
+    expect(res?.unit).toBe("%");
+  });
+
+  it("parses blood pressure correctly", () => {
+    const res = parseNaturalLanguageMetric("血压 135/85");
+    expect(res).not.toBeNull();
+    expect(res?.metricCode).toBe("sbp");
+    expect(res?.value).toBe(135);
+    expect(res?.unit).toBe("mmHg");
+    expect(res?.secondary?.metricCode).toBe("dbp");
+    expect(res?.secondary?.value).toBe(85);
+  });
+
+  it("parses isolated systolic blood pressure correctly", () => {
+    const res = parseNaturalLanguageMetric("收缩压 142");
+    expect(res).not.toBeNull();
+    expect(res?.metricCode).toBe("sbp");
+    expect(res?.value).toBe(142);
+    expect(res?.unit).toBe("mmHg");
+  });
+
+  it("returns null for non-metric chit-chat", () => {
+    const res = parseNaturalLanguageMetric("今天天气真好，想出去散步");
+    expect(res).toBeNull();
+  });
+});
+
+describe("PatientChatView safety & confirmation flow", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    useAuthStore().loginAsPatient("7", "王患者");
+    vi.restoreAllMocks();
+  });
+
+  it("requires explicit confirmation before committing natural-language metric", async () => {
+    const recordSpy = vi.spyOn(clinicalApi, "recordDirectMetric").mockResolvedValue({
+      id: 99,
+      patientId: 7,
+      diseaseId: 1,
+      metricCode: "fasting_glucose",
+      valueNum: 7.8,
+      unit: "mmol/L",
+      measuredAt: "2026-11-29T08:00:00",
+      rawEventId: null,
+      contextTagsJson: "{}",
+      source: "PATIENT_DIRECT",
+      processedBy: "PATIENT",
+      dedupKey: "DEDUP-99",
+      createdAt: "2026-11-29T08:00:00",
+    });
+    vi.spyOn(aiApi, "createAgentRun").mockResolvedValue({ id: 50, status: "ENQUEUED", short_circuited: false });
+    vi.spyOn(aiApi, "getAgentRun").mockResolvedValue({
+      id: 50,
+      status: "COMPLETED",
+      role_profile: "PATIENT_COMPANION",
+      final_output: "已记录，请继续观察。",
+      events: [],
+    });
+
+    const wrapper = mount(PatientChatView);
+    await wrapper.find('[data-testid="patient-chat-input"]').setValue("今早空腹血糖 7.8");
+    await wrapper.find('[data-testid="patient-chat-send"]').trigger("click");
+    await flushPromises();
+
+    // Must NOT commit automatically before user clicks confirm
+    expect(recordSpy).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="confirm-metric-card"]').exists()).toBe(true);
+
+    await wrapper.find('[data-testid="confirm-metric-submit"]').trigger("click");
+    await flushPromises();
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+    expect(recordSpy.mock.calls[0][0].value).toBe(7.8);
+  });
+
+  it("displays red emergency banner when safety guardrail short-circuits", async () => {
+    vi.spyOn(aiApi, "createAgentRun").mockResolvedValue({
+      id: 51,
+      status: "COMPLETED",
+      short_circuited: true,
+      final_output: "【紧急医疗警示】请立即拨打120或前往急诊！",
+    });
+
+    const wrapper = mount(PatientChatView);
+    await wrapper.find('[data-testid="patient-chat-input"]').setValue("胸痛压榨感，出大汗");
+    await wrapper.find('[data-testid="patient-chat-send"]').trigger("click");
+    await flushPromises();
+
+    const alertBanner = wrapper.find('[data-testid="emergency-banner"]');
+    expect(alertBanner.exists()).toBe(true);
+    expect(alertBanner.attributes("role")).toBe("alert");
+    expect(alertBanner.text()).toContain("120");
+  });
+});
+
+describe("PatientHomeView & PatientLayout", () => {
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    useAuthStore().loginAsPatient("7", "王患者");
+    vi.restoreAllMocks();
+  });
+
+  it("displays approved doctor interventions and allows quick form check-in", async () => {
+    const listInterventionsSpy = vi.spyOn(clinicalApi, "listInterventions").mockResolvedValue([
+      {
+        id: 12,
+        patientId: 7,
+        diseaseId: 1,
+        sourceRunId: "RUN-1",
+        draftType: "DIET_PRESCRIPTION",
+        contentJson: JSON.stringify({
+          title: "糖尿病饮食控糖建议",
+          text: "每日主食控制在200g以内，建议粗细搭配，多食用绿叶蔬菜。",
+        }),
+        citationsJson: "[]",
+        status: "APPROVED",
+        reviewedBy: "DOC-1",
+        reviewedAt: "2026-11-28T10:00:00",
+        createdAt: "2026-11-28T09:00:00",
+      },
+    ]);
+
+    const recordSpy = vi.spyOn(clinicalApi, "recordDirectMetric").mockResolvedValue({
+      id: 100,
+      patientId: 7,
+      diseaseId: 1,
+      metricCode: "fasting_glucose",
+      valueNum: 6.5,
+      unit: "mmol/L",
+      measuredAt: "2026-11-29T08:30:00",
+      rawEventId: null,
+      contextTagsJson: "{}",
+      source: "PATIENT_DIRECT",
+      processedBy: "PATIENT",
+      dedupKey: "DEDUP-100",
+      createdAt: "2026-11-29T08:30:00",
+    });
+
+    const router = createAppRouter(createMemoryHistory());
+    const wrapper = mount(PatientHomeView, {
+      global: {
+        plugins: [router],
+      },
+    });
+    await flushPromises();
+
+    expect(listInterventionsSpy).toHaveBeenCalledWith(7, "PATIENT", "7", "APPROVED");
+    expect(wrapper.text()).toContain("糖尿病饮食控糖建议");
+    expect(wrapper.text()).toContain("每日主食控制在200g以内");
+
+    // Quick form check-in
+    const quickInput = wrapper.find('[data-testid="quick-metric-input"]');
+    if (quickInput.find("input").exists()) {
+      await quickInput.find("input").setValue("6.5");
+    } else {
+      await quickInput.setValue("6.5");
+    }
+    await wrapper.find('[data-testid="quick-metric-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+    expect(recordSpy.mock.calls[0][0].value).toBe(6.5);
+  });
+
+  it("renders PatientLayout with mobile navigation", () => {
+    const router = createAppRouter(createMemoryHistory());
+    const wrapper = mount(PatientLayout, {
+      global: {
+        plugins: [router],
+        stubs: {
+          RouterView: { template: '<div class="test-router-view">Content</div>' },
+          RouterLink: { template: '<a :href="to"><slot /></a>', props: ["to"] },
+        },
+      },
+    });
+
+    expect(wrapper.find(".patient-layout").exists()).toBe(true);
+    expect(wrapper.find('[data-testid="nav-home"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="nav-chat"]').exists()).toBe(true);
+  });
+});
