@@ -340,6 +340,11 @@ describe("Doctor Workbench Suite", () => {
         metricCode: "sbp",
         value: 140,
       }));
+
+      // Verify egfr and uacr routing to CKD
+      expect((wrapper.vm as any).resolveDiseaseCode("egfr")).toBe("CKD");
+      expect((wrapper.vm as any).resolveDiseaseCode("uacr")).toBe("CKD");
+      expect((wrapper.vm as any).inferDiseaseCode("egfr")).toBe("CKD");
     });
   });
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { clinicalApi } from "@/api/clinical";
 import { aiApi, parseSseChunk, SseFrame } from "@/api/ai";
-import { ApiError, http } from "@/api/http";
+import { ApiError, http, readErrorDetail } from "@/api/http";
 
 describe("Typed API clients & SSE parser", () => {
   it("parses incremental SSE frames accurately", () => {
@@ -328,5 +328,23 @@ describe("Typed API clients & SSE parser", () => {
     expect(init.headers["Content-Type"]).toBeUndefined();
     expect(init.body).toBe(formData);
     vi.unstubAllGlobals();
+  });
+
+  it("extracts structured and raw error details via readErrorDetail", async () => {
+    const jsonRes = new Response(JSON.stringify({ detail: "Invalid metric value" }), {
+      status: 422,
+      statusText: "Unprocessable Entity",
+    });
+    const parsedJson = await readErrorDetail(jsonRes);
+    expect(parsedJson.errorDetail).toBe("Invalid metric value");
+    expect(parsedJson.errorData).toEqual({ detail: "Invalid metric value" });
+
+    const textRes = new Response("Raw upstream gateway timeout", {
+      status: 504,
+      statusText: "Gateway Timeout",
+    });
+    const parsedText = await readErrorDetail(textRes);
+    expect(parsedText.errorDetail).toBe("Raw upstream gateway timeout");
+    expect(parsedText.errorData).toBeNull();
   });
 });

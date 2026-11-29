@@ -50,6 +50,8 @@ const metricOptions: MetricOption[] = [
   { code: "dbp", label: "舒张压 (低压)", unit: "mmHg", diseaseCode: "HTN" },
   { code: "hba1c", label: "糖化血红蛋白", unit: "%", diseaseCode: "T2DM" },
   { code: "heart_rate", label: "静息心率", unit: "bpm", diseaseCode: "HTN" },
+  { code: "egfr", label: "eGFR (肾小球滤过率)", unit: "mL/min/1.73m²", diseaseCode: "CKD" },
+  { code: "uacr", label: "UACR (尿微量白蛋白/肌酐比值)", unit: "mg/g", diseaseCode: "CKD" },
 ];
 
 const currentMetricOption = computed(() => {
@@ -104,6 +106,9 @@ function resolveDiseaseCode(metricCode: string): string {
   if (code.includes("glucose") || code === "fbg" || code === "pbg" || code === "hba1c") {
     return "T2DM";
   }
+  if (code === "egfr" || code === "uacr" || code.includes("egfr") || code.includes("uacr")) {
+    return "CKD";
+  }
   if (enrollments.value.length > 0) {
     const active = enrollments.value.find((e) => e.screeningStatus === "ACTIVE") || enrollments.value[0];
     const d = diseases.value.find((dis) => dis.id === active.diseaseId);
@@ -111,6 +116,8 @@ function resolveDiseaseCode(metricCode: string): string {
   }
   return currentMetricOption.value.diseaseCode || "T2DM";
 }
+
+const inferDiseaseCode = resolveDiseaseCode;
 
 async function loadPatientData() {
   await Promise.all([

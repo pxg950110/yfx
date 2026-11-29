@@ -79,8 +79,13 @@ function resolveDiseaseCode(metricCode: string): string {
   if (code.includes("glucose") || code === "fbg" || code === "pbg" || code === "hba1c") {
     return "T2DM";
   }
+  if (code === "egfr" || code === "uacr" || code.includes("egfr") || code.includes("uacr")) {
+    return "CKD";
+  }
   return activeDiseaseCode.value || "T2DM";
 }
+
+const inferDiseaseCode = resolveDiseaseCode;
 
 async function loadPatientData() {
   loading.value = true;

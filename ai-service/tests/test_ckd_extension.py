@@ -202,3 +202,34 @@ def test_calc_egfr_stage_kdigo_deterministic_staging():
     cli_out = json.loads(proc.stdout)
     assert cli_out["stage"] == "G4"
     assert cli_out["is_critical"] is True
+
+
+def test_worker_path_traversal_disease_code_falls_back_safely(tmp_path):
+    """验证传入路径穿越 disease_code (如 '../../etc') 时安全降级为 disease-t2dm，绝不越界读取 skills_dir 外部目录。"""
+    engine = create_engine("sqlite:///:memory:")
+    init_sqlite_schema(engine)
+    Session = create_session_factory(engine)
+
+    with Session() as db:
+        q = RunQueueService()
+        run = q.enqueue_run(
+            db,
+            role_profile="DOCTOR_COPILOT",
+            disease_code="../../etc",
+            prompt="测试路径穿越病种代码",
+            context={"actor_id": "DOC-SEC-01"},
+        )
+
+        executor = CaptureExecutor()
+        worker = RuntimeWorker(
+            skills_dir=REPO_ROOT / "skills",
+            work_root=tmp_path / "runs",
+            executor=executor,
+        )
+
+        completed = worker.process_next_run(db, worker_id="worker-sec")
+        assert completed is not None
+        assert completed.status == "COMPLETED"
+        assert executor.captured_prompt is not None
+        assert "disease-t2dm" in executor.captured_prompt or "2型糖尿病" in executor.captured_prompt
+
