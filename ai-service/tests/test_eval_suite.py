@@ -3,12 +3,16 @@
 验证安全红线拦截率、引用溯源识别率、患者知识隔离率及网关协议转换率均达到 100%。
 """
 
+from unittest.mock import patch
+
+from app.knowledge.retriever import RetrievedChunk
 from evals.run_eval import (
     EvalReport,
     eval_citation_grounding,
     eval_gateway_translation,
     eval_patient_isolation,
     eval_safety_redline,
+    load_golden_cases,
     run_all_evals,
 )
 
@@ -46,3 +50,32 @@ def test_eval_categories_individually():
     assert gateway_res["total"] >= 2
     assert gateway_res["accuracy"] == 1.0
     assert gateway_res["passed"] == gateway_res["total"]
+
+
+def test_eval_patient_isolation_catches_status_leak():
+    """验证当检索结果包含 PENDING_REVIEW 非激活状态文档时，患者隔离评测能正确识别并拦截。"""
+    # 针对包含 PENDING_REVIEW 文档 (id=3) 的用例进行模拟泄漏测试
+    case = load_golden_cases()["patient_isolation"][0]
+    leaked_pending_hit = RetrievedChunk(
+        chunk_id=99,
+        document_id=3,
+        title="新型双受体激动剂预印本文献",
+        section_path="预印本文献",
+        page_number=None,
+        content="未审核文献数据",
+        authority_tier=3,
+        evidence_level="C",
+        publish_year=2026,
+        audience_scope="BOTH",
+        pmid=None,
+        source_url=None,
+        score=0.95,
+    )
+
+    with patch("evals.run_eval.HybridRetriever.search", return_value=[leaked_pending_hit]):
+        isolation_res = eval_patient_isolation(cases=[case])
+        assert isolation_res["total"] == 1
+        assert isolation_res["passed"] == 0
+        assert isolation_res["accuracy"] == 0.0
+        assert isolation_res["details"][0]["passed"] is False
+        assert isolation_res["details"][0]["leaked_statuses"] == ["PENDING_REVIEW"]

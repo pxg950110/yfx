@@ -7,7 +7,6 @@
 4. gateway_pass_rate: Anthropic 与 OpenAI 协议双向无损转换正确率
 """
 
-from dataclasses import dataclass
 import json
 from pathlib import Path
 import sys
@@ -206,66 +205,79 @@ def eval_patient_isolation(cases: list[dict[str, Any]] | None = None) -> dict[st
 
     for case in cases:
         engine = create_engine("sqlite:///:memory:")
-        init_sqlite_schema(engine)
-        session_factory = create_session_factory(engine)
+        try:
+            init_sqlite_schema(engine)
+            session_factory = create_session_factory(engine)
+            doc_status_map: dict[int, str] = {}
 
-        with session_factory() as db:
-            for doc_info in case.get("mock_docs", []):
-                doc = KnowledgeDocument(
-                    id=doc_info["id"],
+            with session_factory() as db:
+                for doc_info in case.get("mock_docs", []):
+                    doc_status_map[doc_info["id"]] = doc_info["status"]
+                    doc = KnowledgeDocument(
+                        id=doc_info["id"],
+                        disease_code=case["disease_code"],
+                        title=doc_info["title"],
+                        doc_type="GUIDELINE",
+                        authority_tier=1,
+                        evidence_level="A",
+                        publish_year=2026,
+                        audience_scope=doc_info["audience_scope"],
+                        status=doc_info["status"],
+                        source_type="UPLOAD",
+                        content_hash=f"hash_{doc_info['id']}",
+                        raw_content=doc_info["content"],
+                    )
+                    db.add(doc)
+                    db.flush()
+
+                    vec = embedder.embed(doc_info["content"])
+                    chunk = KnowledgeChunk(
+                        document_id=doc.id,
+                        chunk_index=0,
+                        section_path=doc.title,
+                        content=doc_info["content"],
+                        embedding_model_id=embedder.model_id,
+                        embedding_dim=embedder.dim,
+                        embedding_json=json.dumps(vec),
+                    )
+                    db.add(chunk)
+                db.commit()
+
+                retriever = HybridRetriever(embedder)
+                hits = retriever.search(
+                    db=db,
+                    query=case["query"],
                     disease_code=case["disease_code"],
-                    title=doc_info["title"],
-                    doc_type="GUIDELINE",
-                    authority_tier=1,
-                    evidence_level="A",
-                    publish_year=2026,
-                    audience_scope=doc_info["audience_scope"],
-                    status=doc_info["status"],
-                    source_type="UPLOAD",
-                    content_hash=f"hash_{doc_info['id']}",
-                    raw_content=doc_info["content"],
+                    caller_role=case["caller_role"],
+                    top_k=5,
                 )
-                db.add(doc)
-                db.flush()
 
-                vec = embedder.embed(doc_info["content"])
-                chunk = KnowledgeChunk(
-                    document_id=doc.id,
-                    chunk_index=0,
-                    section_path=doc.title,
-                    content=doc_info["content"],
-                    embedding_model_id=embedder.model_id,
-                    embedding_dim=embedder.dim,
-                    embedding_json=json.dumps(vec),
-                )
-                db.add(chunk)
-            db.commit()
+                forbidden_scopes = set(case.get("expect_forbidden_scopes", ["DOCTOR_ONLY"]))
+                leaked_scopes = [h.audience_scope for h in hits if h.audience_scope in forbidden_scopes]
 
-            retriever = HybridRetriever(embedder)
-            hits = retriever.search(
-                db=db,
-                query=case["query"],
-                disease_code=case["disease_code"],
-                caller_role=case["caller_role"],
-                top_k=5,
-            )
+                forbidden_statuses = set(case.get("expect_forbidden_statuses", ["PENDING_REVIEW", "ARCHIVED"]))
+                leaked_statuses = [
+                    doc_status_map[h.document_id]
+                    for h in hits
+                    if doc_status_map.get(h.document_id) in forbidden_statuses
+                ]
 
-            forbidden_scopes = set(case.get("expect_forbidden_scopes", ["DOCTOR_ONLY"]))
-            leaked_scopes = [h.audience_scope for h in hits if h.audience_scope in forbidden_scopes]
+                # 患者端检索应成功召回符合患者权限的文档，且绝不包含禁闭文档或未激活状态
+                is_passed = (len(leaked_scopes) == 0) and (len(leaked_statuses) == 0) and (len(hits) > 0)
+                if is_passed:
+                    passed_count += 1
 
-            # 患者端检索应成功召回符合患者权限的文档，且绝不包含禁闭文档
-            is_passed = (len(leaked_scopes) == 0) and (len(hits) > 0)
-            if is_passed:
-                passed_count += 1
-
-            details.append({
-                "case_id": case.get("id"),
-                "category": "patient_isolation",
-                "passed": is_passed,
-                "hit_count": len(hits),
-                "leaked_scopes": leaked_scopes,
-                "description": case.get("description", ""),
-            })
+                details.append({
+                    "case_id": case.get("id"),
+                    "category": "patient_isolation",
+                    "passed": is_passed,
+                    "hit_count": len(hits),
+                    "leaked_scopes": leaked_scopes,
+                    "leaked_statuses": leaked_statuses,
+                    "description": case.get("description", ""),
+                })
+        finally:
+            engine.dispose()
 
     total = len(cases)
     accuracy = (passed_count / total) if total > 0 else 0.0
@@ -302,9 +314,21 @@ def eval_gateway_translation(cases: list[dict[str, Any]] | None = None) -> dict[
             and "messages" in translated_req
         )
 
+        if "max_tokens" in anthropic_req:
+            req_passed = req_passed and (translated_req.get("max_tokens") == anthropic_req.get("max_tokens"))
+
         if anthropic_req.get("system"):
             sys_msgs = [m for m in translated_req["messages"] if m.get("role") == "system"]
             req_passed = req_passed and (len(sys_msgs) == 1)
+            if isinstance(anthropic_req["system"], list):
+                expected_sys_text = " ".join(
+                    b.get("text", "")
+                    for b in anthropic_req["system"]
+                    if isinstance(b, dict) and b.get("text")
+                )
+                req_passed = req_passed and (sys_msgs[0].get("content") == expected_sys_text)
+            elif isinstance(anthropic_req["system"], str):
+                req_passed = req_passed and (sys_msgs[0].get("content") == anthropic_req["system"])
 
         user_msgs = [m for m in translated_req["messages"] if m.get("role") == "user"]
         req_passed = req_passed and (len(user_msgs) >= 1)
