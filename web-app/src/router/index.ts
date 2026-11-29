@@ -14,11 +14,11 @@ export const routes: RouteRecordRaw[] = [
   {
     path: "/doctor",
     meta: { role: "DOCTOR" },
-    component: () => loadView("@/layouts/DoctorLayout.vue"),
+    component: () => import("@/layouts/DoctorLayout.vue"),
     children: [
       { path: "", redirect: "/doctor/queue" },
-      { path: "queue", component: () => loadView("@/views/doctor/DoctorQueueView.vue") },
-      { path: "patients/:id", component: () => loadView("@/views/doctor/Patient360View.vue") },
+      { path: "queue", component: () => import("@/views/doctor/DoctorQueueView.vue") },
+      { path: "patients/:id", component: () => import("@/views/doctor/Patient360View.vue") },
       { path: "knowledge", component: () => loadView("@/views/doctor/KnowledgeCenterView.vue") },
       { path: "research", component: () => loadView("@/views/doctor/ResearchWorkspaceView.vue") },
       { path: "config", component: () => loadView("@/views/doctor/DiseaseConfigView.vue") },
