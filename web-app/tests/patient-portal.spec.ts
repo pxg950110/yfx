@@ -54,6 +54,24 @@ describe("parseNaturalLanguageMetric", () => {
     expect(res?.unit).toBe("mmHg");
   });
 
+  it("parses '餐后2h' glucose correctly without extracting '2' as the value", () => {
+    const res = parseNaturalLanguageMetric("餐后2h血糖 8.5");
+    expect(res).not.toBeNull();
+    expect(res?.metricCode).toBe("postprandial_glucose");
+    expect(res?.value).toBe(8.5);
+    expect(res?.unit).toBe("mmol/L");
+  });
+
+  it("parses blood pressure correctly even when preceded by date slash", () => {
+    const res = parseNaturalLanguageMetric("2026/11/29 血压 135/85");
+    expect(res).not.toBeNull();
+    expect(res?.metricCode).toBe("sbp");
+    expect(res?.value).toBe(135);
+    expect(res?.unit).toBe("mmHg");
+    expect(res?.secondary?.metricCode).toBe("dbp");
+    expect(res?.secondary?.value).toBe(85);
+  });
+
   it("returns null for non-metric chit-chat", () => {
     const res = parseNaturalLanguageMetric("今天天气真好，想出去散步");
     expect(res).toBeNull();
@@ -124,6 +142,67 @@ describe("PatientChatView safety & confirmation flow", () => {
     expect(alertBanner.exists()).toBe(true);
     expect(alertBanner.attributes("role")).toBe("alert");
     expect(alertBanner.text()).toContain("120");
+  });
+
+  it("prevents duplicate submissions with lock when confirm button is clicked rapidly", async () => {
+    let resolveRecord: ((val: any) => void) | null = null;
+    const delayedPromise = new Promise((resolve) => {
+      resolveRecord = resolve;
+    });
+    const recordSpy = vi.spyOn(clinicalApi, "recordDirectMetric").mockImplementation(() => delayedPromise as any);
+    vi.spyOn(aiApi, "createAgentRun").mockResolvedValue({ id: 52, status: "COMPLETED", short_circuited: false, final_output: "请记录。" });
+
+    const wrapper = mount(PatientChatView);
+    await wrapper.find('[data-testid="patient-chat-input"]').setValue("空腹血糖 7.8");
+    await wrapper.find('[data-testid="patient-chat-send"]').trigger("click");
+    await flushPromises();
+
+    const submitBtn = wrapper.find('[data-testid="confirm-metric-submit"]');
+    expect(submitBtn.exists()).toBe(true);
+
+    // Click twice rapidly before the first request resolves
+    await submitBtn.trigger("click");
+    await submitBtn.trigger("click");
+
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+
+    // Resolve the inflight request
+    resolveRecord!({
+      id: 101,
+      patientId: 7,
+      diseaseId: 1,
+      metricCode: "fasting_glucose",
+      valueNum: 7.8,
+      unit: "mmol/L",
+      measuredAt: "2026-11-29T08:00:00",
+      rawEventId: null,
+      contextTagsJson: "{}",
+      source: "PATIENT_DIRECT",
+      processedBy: "PATIENT",
+      dedupKey: "DEDUP-101",
+      createdAt: "2026-11-29T08:00:00",
+    });
+    await flushPromises();
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("accumulates incremental SSE text and status frames into a single companion message bubble", async () => {
+    vi.spyOn(aiApi, "createAgentRun").mockResolvedValue({ id: 60, status: "ENQUEUED", short_circuited: false });
+    vi.spyOn(aiApi, "streamAgentRun").mockImplementation(async (_runId, onFrame) => {
+      onFrame({ event: "text", data: { text: "根据您的血糖数据，" } });
+      onFrame({ event: "text", data: { text: "建议今晚适当散步。" } });
+      onFrame({ event: "status", data: { status: "COMPLETED", final_output: "根据您的血糖数据，建议今晚适当散步30分钟。" } });
+    });
+
+    const wrapper = mount(PatientChatView);
+    await wrapper.find('[data-testid="patient-chat-input"]').setValue("医生我今天吃多了怎么办");
+    await wrapper.find('[data-testid="patient-chat-send"]').trigger("click");
+    await flushPromises();
+
+    const companionBubbles = wrapper.findAll(".message-companion .message-bubble");
+    // Initial welcome bubble + 1 streaming response bubble
+    expect(companionBubbles.length).toBe(2);
+    expect(companionBubbles[1].text()).toBe("根据您的血糖数据，建议今晚适当散步30分钟。");
   });
 });
 

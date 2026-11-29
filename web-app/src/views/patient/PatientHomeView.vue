@@ -275,41 +275,47 @@ function navigateToChat() {
 
       <el-form class="quick-metric-form" @submit.prevent="handleQuickMetricSubmit">
         <div class="quick-form-row">
-          <el-select
-            v-model="quickMetricCode"
-            placeholder="选择指标"
-            class="metric-select"
-          >
-            <el-option
-              v-for="opt in metricOptions"
-              :key="opt.code"
-              :label="opt.label"
-              :value="opt.code"
-            />
-          </el-select>
+          <el-form-item label="指标" class="form-item-select">
+            <el-select
+              v-model="quickMetricCode"
+              placeholder="选择指标"
+              class="metric-select"
+            >
+              <el-option
+                v-for="opt in metricOptions"
+                :key="opt.code"
+                :label="opt.label"
+                :value="opt.code"
+              />
+            </el-select>
+          </el-form-item>
 
-          <el-input
-            v-model="quickMetricValue"
-            data-testid="quick-metric-input"
-            type="number"
-            step="0.1"
-            placeholder="数值"
-            class="metric-input"
-          >
-            <template #append>{{ currentMetricOption.unit }}</template>
-          </el-input>
+          <el-form-item label="测量值" class="form-item-input">
+            <el-input
+              v-model="quickMetricValue"
+              data-testid="quick-metric-input"
+              type="number"
+              step="0.1"
+              placeholder="数值"
+              class="metric-input"
+            >
+              <template #append>{{ currentMetricOption.unit }}</template>
+            </el-input>
+          </el-form-item>
         </div>
 
-        <el-button
-          type="primary"
-          data-testid="quick-metric-submit"
-          :loading="submittingQuickMetric"
-          :icon="CircleCheck"
-          class="quick-submit-btn"
-          @click="handleQuickMetricSubmit"
-        >
-          立即打卡
-        </el-button>
+        <el-form-item class="form-item-btn">
+          <el-button
+            type="primary"
+            data-testid="quick-metric-submit"
+            :loading="submittingQuickMetric"
+            :icon="CircleCheck"
+            class="quick-submit-btn"
+            @click="handleQuickMetricSubmit"
+          >
+            立即打卡
+          </el-button>
+        </el-form-item>
       </el-form>
     </div>
 
@@ -518,20 +524,33 @@ function navigateToChat() {
 .quick-metric-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
 }
 
 .quick-form-row {
   display: flex;
-  gap: 8px;
+  gap: 12px;
+}
+
+.form-item-select {
+  flex: 1;
+  margin-bottom: 12px;
+}
+
+.form-item-input {
+  flex: 1;
+  margin-bottom: 12px;
+}
+
+.form-item-btn {
+  margin-bottom: 0;
 }
 
 .metric-select {
-  width: 45%;
+  width: 100%;
 }
 
 .metric-input {
-  flex: 1;
+  width: 100%;
 }
 
 .quick-submit-btn {

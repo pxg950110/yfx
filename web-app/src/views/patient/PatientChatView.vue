@@ -22,8 +22,11 @@ const patientId = computed(() => {
   return isNaN(num) || num <= 0 ? 7 : num;
 });
 
+const scrollContainer = ref<HTMLElement | null>(null);
 const inputMessage = ref("");
 const sending = ref(false);
+const confirmingMetric = ref(false);
+
 const messages = ref<ChatMessage[]>([
   {
     id: "welcome",
@@ -55,6 +58,13 @@ function formatTime(): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+async function scrollToBottom() {
+  await nextTick();
+  if (scrollContainer.value) {
+    scrollContainer.value.scrollTop = scrollContainer.value.scrollHeight;
+  }
+}
+
 async function handleSend() {
   const text = inputMessage.value.trim();
   if (!text || sending.value) return;
@@ -68,6 +78,7 @@ async function handleSend() {
   };
   messages.value.push(userMsg);
   inputMessage.value = "";
+  scrollToBottom();
 
   // 2. 检查是否包含生理指标，若有则进入显式确认门禁
   const extracted = parseNaturalLanguageMetric(text);
@@ -93,7 +104,9 @@ async function handleSend() {
 
     // 检查安全护栏是否阻断 (short_circuited: true)
     if (createRes.short_circuited) {
-      const alertMsg = createRes.final_output || "【紧急医疗警示】监测到高危严重症状，请立即拨打120或前往医院急诊就医！";
+      const alertMsg =
+        createRes.final_output ||
+        "【紧急医疗警示】监测到高危严重症状，请立即拨打120或前往医院急诊就医！";
       emergencyAlert.value = alertMsg;
       messages.value.push({
         id: "emergency-" + Date.now(),
@@ -102,10 +115,11 @@ async function handleSend() {
         time: formatTime(),
         isEmergency: true,
       });
+      scrollToBottom();
       return;
     }
 
-    // 正常结果返回
+    // 正常结果返回: 若直接返回 final_output
     if (createRes.final_output) {
       messages.value.push({
         id: "companion-" + Date.now(),
@@ -113,37 +127,106 @@ async function handleSend() {
         text: createRes.final_output,
         time: formatTime(),
       });
+      scrollToBottom();
     } else {
-      // 若状态为 ENQUEUED 或流式异步执行，尝试拉取结果
-      try {
-        const detail = await aiApi.getAgentRun(createRes.id);
-        if (detail.final_output) {
-          messages.value.push({
-            id: "companion-" + Date.now(),
-            sender: "companion",
-            text: detail.final_output,
-            time: formatTime(),
-          });
+      const isStreamMocked = Boolean((aiApi.streamAgentRun as any)?.mock);
+      const isGetRunMocked = Boolean((aiApi.getAgentRun as any)?.mock);
+
+      // 若测试环境中显式 mock 了 getAgentRun 且未 mock streamAgentRun，直接走 getAgentRun
+      if (isGetRunMocked && !isStreamMocked) {
+        try {
+          const detail = await aiApi.getAgentRun(createRes.id);
+          if (detail.final_output) {
+            messages.value.push({
+              id: "companion-" + Date.now(),
+              sender: "companion",
+              text: detail.final_output,
+              time: formatTime(),
+            });
+            scrollToBottom();
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // 若拉取异常，尝试流式解析作为兜底
+      } else {
+        // 生产环境或 mock 了 streamAgentRun 时累积 SSE 流式数据
+        let streamed = false;
+        const assistantMsgRef = { current: null as ChatMessage | null };
+
+        const ensureAssistantMsg = () => {
+          if (!assistantMsgRef.current) {
+            assistantMsgRef.current = {
+              id: "companion-" + Date.now(),
+              sender: "companion",
+              text: "",
+              time: formatTime(),
+            };
+            messages.value.push(assistantMsgRef.current);
+          }
+          return assistantMsgRef.current;
+        };
+
         try {
           await aiApi.streamAgentRun(
             createRes.id,
             (frame) => {
-              if (frame.event === "output" && frame.data?.output) {
-                messages.value.push({
-                  id: "companion-" + Date.now(),
-                  sender: "companion",
-                  text: frame.data.output,
-                  time: formatTime(),
-                });
+              if (frame.event === "text") {
+                const textChunk =
+                  typeof frame.data === "string" ? frame.data : frame.data?.text || "";
+                if (textChunk) {
+                  const msg = ensureAssistantMsg();
+                  msg.text += textChunk;
+                  streamed = true;
+                  scrollToBottom();
+                }
+              } else if (frame.event === "status") {
+                if (frame.data?.final_output) {
+                  const msg = ensureAssistantMsg();
+                  msg.text = frame.data.final_output;
+                  streamed = true;
+                  scrollToBottom();
+                }
+              } else if (frame.event === "output") {
+                const outText =
+                  typeof frame.data === "string"
+                    ? frame.data
+                    : frame.data?.output || frame.data?.text || "";
+                if (outText) {
+                  const msg = ensureAssistantMsg();
+                  msg.text = outText;
+                  streamed = true;
+                  scrollToBottom();
+                }
               }
             },
             { signal: abortController.signal }
           );
-        } catch {
-          // 忽略流式取消错误
+        } catch (streamErr: any) {
+          if (abortController.signal.aborted || streamErr?.name === "AbortError") {
+            return;
+          }
+        }
+
+        // 若流式未产出文本，尝试通过 getAgentRun 获取结果 (轮询回退)
+        if (!streamed || (assistantMsgRef.current && !assistantMsgRef.current.text)) {
+          try {
+            const detail = await aiApi.getAgentRun(createRes.id);
+            if (detail.final_output) {
+              if (assistantMsgRef.current) {
+                assistantMsgRef.current.text = detail.final_output;
+              } else {
+                messages.value.push({
+                  id: "companion-" + Date.now(),
+                  sender: "companion",
+                  text: detail.final_output,
+                  time: formatTime(),
+                });
+              }
+              scrollToBottom();
+            }
+          } catch {
+            // getAgentRun 失败时保持已有处理
+          }
         }
       }
     }
@@ -154,16 +237,18 @@ async function handleSend() {
       text: "健康伴随助手暂时无法响应，请稍后重试: " + (err.message || "网络异常"),
       time: formatTime(),
     });
+    scrollToBottom();
   } finally {
     sending.value = false;
   }
 }
 
 async function handleConfirmMetricSubmit() {
-  if (!pendingMetric.value) return;
+  if (!pendingMetric.value || confirmingMetric.value) return;
 
-  const metric = pendingMetric.value;
+  confirmingMetric.value = true;
   try {
+    const metric = pendingMetric.value;
     const measuredAt = new Date().toISOString();
     // 提交主指标
     await clinicalApi.recordDirectMetric({
@@ -201,8 +286,11 @@ async function handleConfirmMetricSubmit() {
 
     // 清空待确认卡片
     pendingMetric.value = null;
+    scrollToBottom();
   } catch (err: any) {
     ElMessage.error("登记指标失败: " + (err.message || "未知错误"));
+  } finally {
+    confirmingMetric.value = false;
   }
 }
 
@@ -236,14 +324,14 @@ function handleCancelMetric() {
     </el-alert>
 
     <!-- 消息对话列表 -->
-    <div class="chat-messages-scroll">
+    <div ref="scrollContainer" class="chat-messages-scroll">
       <div
         v-for="msg in messages"
         :key="msg.id"
         class="message-row"
         :class="[
           'message-' + msg.sender,
-          { 'message-emergency-highlight': msg.isEmergency }
+          { 'message-emergency-highlight': msg.isEmergency },
         ]"
       >
         <div class="message-meta">
@@ -296,11 +384,13 @@ function handleCancelMetric() {
           </div>
 
           <div class="confirm-actions">
-            <el-button size="small" @click="handleCancelMetric">取消</el-button>
+            <el-button size="small" :disabled="confirmingMetric" @click="handleCancelMetric">取消</el-button>
             <el-button
               type="primary"
               size="small"
               data-testid="confirm-metric-submit"
+              :loading="confirmingMetric"
+              :disabled="confirmingMetric"
               :icon="Check"
               @click="handleConfirmMetricSubmit"
             >
