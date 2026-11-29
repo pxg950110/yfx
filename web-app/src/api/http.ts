@@ -17,6 +17,46 @@ export class ApiError extends Error {
   }
 }
 
+export interface ErrorDetailResult {
+  errorDetail: string;
+  errorData: any;
+}
+
+/**
+ * 从 HTTP Response 中统一提取错误详情与反序列化后的 errorData。
+ */
+export async function readErrorDetail(response: Response): Promise<ErrorDetailResult> {
+  let rawText = "";
+  let errorData: any = null;
+  try {
+    if (typeof response.text === "function") {
+      rawText = await response.text();
+    } else if (typeof response.json === "function") {
+      errorData = await response.json();
+    }
+  } catch {
+    rawText = "";
+  }
+  let errorDetail = rawText || response.statusText || `HTTP ${response.status}`;
+  if (rawText) {
+    try {
+      errorData = JSON.parse(rawText);
+    } catch {
+      // 非 JSON 格式，保留原始文本作为 errorDetail
+    }
+  }
+  if (typeof errorData === "string") {
+    errorDetail = errorData;
+  } else if (errorData && typeof errorData === "object") {
+    errorDetail =
+      errorData.detail ||
+      errorData.error ||
+      errorData.message ||
+      JSON.stringify(errorData);
+  }
+  return { errorDetail, errorData };
+}
+
 export interface RequestOptions extends Omit<RequestInit, "body"> {
   params?: Record<string, any>;
   headers?: Record<string, string>;
@@ -67,27 +107,7 @@ export async function request<T = any>(url: string, options?: RequestOptions): P
   });
 
   if (!response.ok) {
-    let errorDetail = response.statusText || `HTTP ${response.status}`;
-    let errorData: any = null;
-    try {
-      if (typeof response.json === "function") {
-        errorData = await response.json();
-        if (typeof errorData === "string") {
-          errorDetail = errorData;
-        } else if (errorData && typeof errorData === "object") {
-          errorDetail =
-            errorData.detail ||
-            errorData.error ||
-            errorData.message ||
-            JSON.stringify(errorData);
-        }
-      } else if (typeof response.text === "function") {
-        const text = await response.text();
-        if (text) errorDetail = text;
-      }
-    } catch {
-      // 保持原始 statusText
-    }
+    const { errorDetail, errorData } = await readErrorDetail(response);
     throw new ApiError(response.status, response.statusText || "", errorDetail, errorData);
   }
 

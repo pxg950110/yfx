@@ -13,6 +13,9 @@ import {
   clinicalApi,
   type PatientProfileResponse,
   type InterventionDraftResponse,
+  type MetricRecordResponse,
+  type PatientEnrollmentResponse,
+  type DiseaseTemplateResponse,
 } from "@/api/clinical";
 import { useAuthStore } from "@/stores/auth";
 import MetricTrendChart, { type TrendRecord } from "@/components/MetricTrendChart.vue";
@@ -32,6 +35,8 @@ const errorMessage = ref("");
 
 const patient = ref<PatientProfileResponse | null>(null);
 const interventions = ref<InterventionDraftResponse[]>([]);
+const enrollments = ref<PatientEnrollmentResponse[]>([]);
+const diseases = ref<DiseaseTemplateResponse[]>([]);
 const copilotVisible = ref(false);
 
 // Metric trend records (default mock / loaded records for demonstration)
@@ -57,6 +62,31 @@ const baselineData = computed(() => {
   }
 });
 
+const activeDiseaseCode = computed(() => {
+  if (enrollments.value.length > 0) {
+    const active = enrollments.value.find((e) => e.screeningStatus === "ACTIVE") || enrollments.value[0];
+    const d = diseases.value.find((dis) => dis.id === active.diseaseId);
+    if (d) return d.code;
+  }
+  return "T2DM";
+});
+
+function resolveDiseaseCode(metricCode: string): string {
+  const code = (metricCode || "").toLowerCase();
+  if (code === "sbp" || code === "dbp" || code === "heart_rate") {
+    return "HTN";
+  }
+  if (code.includes("glucose") || code === "fbg" || code === "pbg" || code === "hba1c") {
+    return "T2DM";
+  }
+  if (code === "egfr" || code === "uacr" || code.includes("egfr") || code.includes("uacr")) {
+    return "CKD";
+  }
+  return activeDiseaseCode.value || "T2DM";
+}
+
+const inferDiseaseCode = resolveDiseaseCode;
+
 async function loadPatientData() {
   loading.value = true;
   errorMessage.value = "";
@@ -64,9 +94,12 @@ async function loadPatientData() {
 
   try {
     const idNum = parseInt(patientId.value, 10);
-    const [patientList, draftList] = await Promise.all([
+    const [patientList, draftList, metricList, enrollmentList, diseaseList] = await Promise.all([
       clinicalApi.listPatients(),
       clinicalApi.listInterventions(idNum, "DOCTOR", auth.actorId || "DOC-1"),
+      clinicalApi.listPatientMetrics(idNum).catch(() => [] as MetricRecordResponse[]),
+      clinicalApi.listPatientEnrollments(idNum).catch(() => [] as PatientEnrollmentResponse[]),
+      clinicalApi.listDiseases().catch(() => [] as DiseaseTemplateResponse[]),
     ]);
 
     const foundPatient = patientList.find((p) => p.id === idNum) ?? null;
@@ -78,6 +111,17 @@ async function loadPatientData() {
     }
 
     interventions.value = draftList || [];
+    enrollments.value = enrollmentList || [];
+    diseases.value = diseaseList || [];
+
+    if (metricList && metricList.length > 0) {
+      metricRecords.value = metricList.map((m) => ({
+        measuredAt: m.measuredAt,
+        valueNum: m.valueNum,
+        unit: m.unit,
+        metricCode: m.metricCode,
+      }));
+    }
   } catch (err: any) {
     errorMessage.value = err.message || "加载患者 360 视图失败";
     ElMessage.error(errorMessage.value);
@@ -108,9 +152,10 @@ async function handleAddMetric() {
   const num = Number(newMetricValue.value);
   try {
     const now = new Date().toISOString();
+    const resolvedDisease = resolveDiseaseCode(newMetricCode.value);
     await clinicalApi.recordDirectMetric({
       patientId: parseInt(patientId.value, 10),
-      diseaseCode: "T2DM",
+      diseaseCode: resolvedDisease,
       metricCode: newMetricCode.value,
       value: num,
       unit: newMetricUnit.value,
@@ -372,7 +417,7 @@ onMounted(() => {
     <CopilotDrawer
       v-model:visible="copilotVisible"
       :patient-id="patientId"
-      disease-code="T2DM"
+      :disease-code="activeDiseaseCode"
       :patient-context="{
         name: patient?.name,
         patientNo: patient?.patientNo,

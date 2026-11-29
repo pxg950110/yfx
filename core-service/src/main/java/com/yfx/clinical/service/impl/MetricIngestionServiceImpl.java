@@ -354,4 +354,13 @@ public class MetricIngestionServiceImpl implements MetricIngestionService {
             }
         });
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<MetricRecord> listPatientMetrics(Long patientId) {
+        if (patientId == null) {
+            return List.of();
+        }
+        return metricRepo.findByPatientIdOrderByMeasuredAtDesc(patientId);
+    }
 }

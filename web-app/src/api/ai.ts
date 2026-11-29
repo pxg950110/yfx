@@ -3,7 +3,7 @@
  * 对应 M2/M3 ai-service `/api/ai/v1/*` 接口。
  */
 
-import { ApiError, http } from "./http";
+import { ApiError, http, readErrorDetail } from "./http";
 
 export interface SseFrame<T = any> {
   event: string;
@@ -281,27 +281,7 @@ export const aiApi = {
     });
 
     if (!response.ok) {
-      let errorDetail = response.statusText || `HTTP ${response.status}`;
-      let errorData: any = null;
-      try {
-        if (typeof response.json === "function") {
-          errorData = await response.json();
-          if (typeof errorData === "string") {
-            errorDetail = errorData;
-          } else if (errorData && typeof errorData === "object") {
-            errorDetail =
-              errorData.detail ||
-              errorData.error ||
-              errorData.message ||
-              JSON.stringify(errorData);
-          }
-        } else if (typeof response.text === "function") {
-          const text = await response.text();
-          if (text) errorDetail = text;
-        }
-      } catch {
-        // 保持默认
-      }
+      const { errorDetail, errorData } = await readErrorDetail(response);
       throw new ApiError(response.status, response.statusText || "", errorDetail, errorData);
     }
 

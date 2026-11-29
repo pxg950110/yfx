@@ -211,6 +211,9 @@ describe("PatientHomeView & PatientLayout", () => {
     setActivePinia(createPinia());
     useAuthStore().loginAsPatient("7", "王患者");
     vi.restoreAllMocks();
+    vi.spyOn(clinicalApi, "listPatientMetrics").mockResolvedValue([]);
+    vi.spyOn(clinicalApi, "listPatientEnrollments").mockResolvedValue([]);
+    vi.spyOn(clinicalApi, "listDiseases").mockResolvedValue([]);
   });
 
   it("displays approved doctor interventions and allows quick form check-in", async () => {
@@ -273,6 +276,103 @@ describe("PatientHomeView & PatientLayout", () => {
 
     expect(recordSpy).toHaveBeenCalledTimes(1);
     expect(recordSpy.mock.calls[0][0].value).toBe(6.5);
+  });
+
+  it("routes sbp to HTN and fasting_glucose to T2DM dynamically during check-in", async () => {
+    vi.spyOn(clinicalApi, "listInterventions").mockResolvedValue([]);
+    const recordSpy = vi.spyOn(clinicalApi, "recordDirectMetric").mockResolvedValue({
+      id: 102,
+      patientId: 7,
+      diseaseId: 2,
+      metricCode: "sbp",
+      valueNum: 135,
+      unit: "mmHg",
+      measuredAt: "2026-11-29T09:00:00",
+      rawEventId: null,
+      contextTagsJson: "{}",
+      source: "PATIENT_DIRECT",
+      processedBy: "PATIENT",
+      dedupKey: "DEDUP-102",
+      createdAt: "2026-11-29T09:00:00",
+    });
+
+    const router = createAppRouter(createMemoryHistory());
+    const wrapper = mount(PatientHomeView, {
+      global: {
+        plugins: [router],
+      },
+    });
+    await flushPromises();
+
+    // Select sbp
+    const select = wrapper.findComponent('[data-testid="quick-metric-select"]');
+    if (select.exists()) {
+      await select.setValue("sbp");
+    }
+    const quickInput = wrapper.find('[data-testid="quick-metric-input"]');
+    if (quickInput.find("input").exists()) {
+      await quickInput.find("input").setValue("135");
+    } else {
+      await quickInput.setValue("135");
+    }
+    await wrapper.find('[data-testid="quick-metric-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+    expect(recordSpy.mock.calls[0][0].diseaseCode).toBe("HTN");
+    expect(recordSpy.mock.calls[0][0].metricCode).toBe("sbp");
+    expect(recordSpy.mock.calls[0][0].value).toBe(135);
+  });
+
+  it("routes egfr and uacr to CKD dynamically during check-in and via inferDiseaseCode", async () => {
+    vi.spyOn(clinicalApi, "listInterventions").mockResolvedValue([]);
+    const recordSpy = vi.spyOn(clinicalApi, "recordDirectMetric").mockResolvedValue({
+      id: 103,
+      patientId: 7,
+      diseaseId: 3,
+      metricCode: "egfr",
+      valueNum: 24,
+      unit: "mL/min/1.73m²",
+      measuredAt: "2026-11-29T09:00:00",
+      rawEventId: null,
+      contextTagsJson: "{}",
+      source: "PATIENT_DIRECT",
+      processedBy: "PATIENT",
+      dedupKey: "DEDUP-103",
+      createdAt: "2026-11-29T09:00:00",
+    });
+
+    const router = createAppRouter(createMemoryHistory());
+    const wrapper = mount(PatientHomeView, {
+      global: {
+        plugins: [router],
+      },
+    });
+    await flushPromises();
+
+    // Verify helper methods recognize CKD
+    expect((wrapper.vm as any).inferDiseaseCode("egfr")).toBe("CKD");
+    expect((wrapper.vm as any).inferDiseaseCode("uacr")).toBe("CKD");
+    expect((wrapper.vm as any).resolveDiseaseCode("egfr")).toBe("CKD");
+
+    // Select egfr and submit check-in
+    const select = wrapper.findComponent('[data-testid="quick-metric-select"]');
+    if (select.exists()) {
+      await select.setValue("egfr");
+    }
+    const quickInput = wrapper.find('[data-testid="quick-metric-input"]');
+    if (quickInput.find("input").exists()) {
+      await quickInput.find("input").setValue("24");
+    } else {
+      await quickInput.setValue("24");
+    }
+    await wrapper.find('[data-testid="quick-metric-submit"]').trigger("click");
+    await flushPromises();
+
+    expect(recordSpy).toHaveBeenCalledTimes(1);
+    expect(recordSpy.mock.calls[0][0].diseaseCode).toBe("CKD");
+    expect(recordSpy.mock.calls[0][0].metricCode).toBe("egfr");
+    expect(recordSpy.mock.calls[0][0].value).toBe(24);
   });
 
   it("renders PatientLayout with mobile navigation", () => {

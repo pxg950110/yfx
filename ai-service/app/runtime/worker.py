@@ -2,7 +2,9 @@
 
 from collections.abc import Iterator
 import json
+import logging
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,6 +15,8 @@ from sqlalchemy.orm import Session
 from app.mcp_servers.profiles import build_mcp_config
 from app.runtime.models import AgentRun
 from app.runtime.queue import RunQueueService
+
+logger = logging.getLogger(__name__)
 
 ROLE_SKILL_MAP: dict[str, str] = {
     "ENRICHER": "data-enricher",
@@ -25,6 +29,8 @@ DISEASE_SKILL_MAP: dict[str, str] = {
     "T2DM": "disease-t2dm",
     "HTN": "disease-htn",
 }
+
+DISEASE_CODE_PATTERN = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
 class ClaudeStreamExecutor(Protocol):
@@ -204,7 +210,24 @@ class RuntimeWorker:
             生成的 mcp_config.json 绝对路径。
         """
         workspace.mkdir(parents=True, exist_ok=True)
-        skill_name = ROLE_SKILL_MAP.get(run.role_profile) or DISEASE_SKILL_MAP.get(run.disease_code, "disease-t2dm")
+        skill_name = ROLE_SKILL_MAP.get(run.role_profile) or DISEASE_SKILL_MAP.get(run.disease_code)
+        if not skill_name:
+            code = run.disease_code
+            if code and DISEASE_CODE_PATTERN.match(code):
+                candidate = f"disease-{code.lower()}"
+                candidate_path = (self._skills_dir / candidate).resolve()
+                if candidate_path.is_relative_to(self._skills_dir.resolve()):
+                    if (self._skills_dir / candidate).exists():
+                        skill_name = candidate
+                    else:
+                        logger.warning("No skill found for disease_code=%s, falling back to disease-t2dm", code)
+                        skill_name = "disease-t2dm"
+                else:
+                    logger.warning("Unsafe skill path for disease_code=%s, falling back to disease-t2dm", code)
+                    skill_name = "disease-t2dm"
+            else:
+                logger.warning("Invalid or missing disease_code=%s, falling back to disease-t2dm", code)
+                skill_name = "disease-t2dm"
         skill_src = self._skills_dir / skill_name
         if skill_src.exists():
             for item in skill_src.iterdir():

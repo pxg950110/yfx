@@ -181,4 +181,13 @@ public class PatientEnrollmentServiceImpl implements PatientEnrollmentService {
             return false;
         }
     }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<PatientEnrollment> listPatientEnrollments(Long patientId) {
+        if (patientId == null) {
+            return List.of();
+        }
+        return enrollmentRepo.findByPatientId(patientId);
+    }
 }

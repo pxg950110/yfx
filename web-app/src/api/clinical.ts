@@ -244,6 +244,14 @@ export const clinicalApi = {
     return http.get<AlertEventResponse[]>("/api/clinical/v1/alerts/pending");
   },
 
+  listPatientMetrics(patientId: number | string): Promise<MetricRecordResponse[]> {
+    return http.get<MetricRecordResponse[]>(`/api/clinical/v1/metrics/patient/${patientId}`);
+  },
+
+  listPatientEnrollments(patientId: number | string): Promise<PatientEnrollmentResponse[]> {
+    return http.get<PatientEnrollmentResponse[]>(`/api/clinical/v1/patients/${patientId}/enrollments`);
+  },
+
   recordDirectMetric(payload: DirectMetricRequest): Promise<MetricRecordResponse> {
     return http.post<MetricRecordResponse>("/api/clinical/v1/metrics/direct", payload);
   },
