@@ -1,0 +1,21 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:yfx_local;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1;INIT=CREATE SCHEMA IF NOT EXISTS clinical
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: clinical
+  flyway:
+    enabled: true
+    schemas: clinical
+    default-schema: clinical
+    create-schemas: true
+
+yfx:
+  internal:
+    service-token: dev-internal-token-change-me
