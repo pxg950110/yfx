@@ -90,36 +90,46 @@ class SubprocessClaudeExecutor:
             "--mcp-config",
             str(mcp_config_path),
         ]
-        proc = subprocess.Popen(
-            cmd,
-            cwd=str(workspace_dir),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-        )
+        stderr_path = workspace_dir / "claude_stderr.log"
+        stderr_file = open(stderr_path, "w", encoding="utf-8")
+        proc = None
         try:
+            proc = subprocess.Popen(
+                cmd,
+                cwd=str(workspace_dir),
+                stdout=subprocess.PIPE,
+                stderr=stderr_file,
+                text=True,
+                encoding="utf-8",
+            )
             assert proc.stdout is not None
             for line in proc.stdout:
                 line = line.strip()
                 if line:
                     yield line
             rc = proc.wait()
+            if not stderr_file.closed:
+                stderr_file.close()
             if rc != 0:
-                err = proc.stderr.read() if proc.stderr else ""
-                raise RuntimeError(f"Claude Code exited with {rc}: {err.strip()}")
+                err = ""
+                if stderr_path.exists():
+                    try:
+                        err = stderr_path.read_text(encoding="utf-8").strip()
+                    except Exception:
+                        pass
+                raise RuntimeError(f"Claude Code exited with {rc}: {err}")
         finally:
-            if proc.poll() is None:
+            if proc is not None and proc.poll() is None:
                 try:
                     proc.terminate()
                     proc.wait(timeout=5)
                 except Exception:
                     proc.kill()
                     proc.wait()
-            if proc.stdout and hasattr(proc.stdout, "closed") and not proc.stdout.closed:
+            if proc is not None and proc.stdout and hasattr(proc.stdout, "closed") and not proc.stdout.closed:
                 proc.stdout.close()
-            if proc.stderr and hasattr(proc.stderr, "closed") and not proc.stderr.closed:
-                proc.stderr.close()
+            if not stderr_file.closed:
+                stderr_file.close()
 
 
 def parse_stream_json_line(line: str) -> list[tuple[str, dict]]:
@@ -253,9 +263,10 @@ class RuntimeWorker:
                     elif evt_type == "result":
                         final_result = payload.get("result")
 
-            output = final_result if final_result is not None else "\n".join(text_chunks)
+            output = final_result if (final_result and final_result.strip()) else "\n".join(text_chunks)
             self._queue.complete_run(db, run.id, final_output=output)
         except Exception as exc:
+            db.rollback()
             self._queue.fail_run(db, run.id, str(exc))
         finally:
             shutil.rmtree(workspace, ignore_errors=True)

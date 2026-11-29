@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+import subprocess
 from unittest.mock import MagicMock, patch
 import pytest
 from sqlalchemy import create_engine
@@ -136,7 +137,9 @@ def test_worker_handles_executor_failure_and_cleans_up(tmp_path):
         )
         executor = FailingStreamExecutor("Simulation of LLM timeout")
         worker = RuntimeWorker(skills_dir=skills_root, work_root=tmp_path / "runs", executor=executor)
-        done = worker.process_next_run(db, worker_id="w-fail")
+        with patch.object(db, "rollback", wraps=db.rollback) as spy_rollback:
+            done = worker.process_next_run(db, worker_id="w-fail")
+            spy_rollback.assert_called_once()
 
         assert done is not None
         assert done.status == "FAILED"
@@ -198,6 +201,44 @@ def test_worker_defensive_context_and_default_skill(tmp_path):
         assert executor.seen_workspace is not None and not executor.seen_workspace.exists()
 
 
+def test_worker_empty_result_preserves_streamed_text(tmp_path):
+    skills_root = tmp_path / "skills"
+    engine = create_engine("sqlite:///:memory:")
+    init_sqlite_schema(engine)
+    Session = create_session_factory(engine)
+
+    stream_lines = [
+        json.dumps({
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "text", "text": "第一步分析完成。"},
+                    {"type": "text", "text": "第二步建议完成。"},
+                ]
+            },
+        }),
+        # 空结果或纯空白结果，不应覆盖前面的 text_chunks
+        json.dumps({"type": "result", "result": ""}),
+    ]
+
+    with Session() as db:
+        q = RunQueueService()
+        run = q.enqueue_run(
+            db,
+            role_profile="DOCTOR_COPILOT",
+            disease_code="T2DM",
+            prompt="测试空 result 事件",
+            context={"actor_id": "DOC-1"},
+        )
+        executor = FakeStreamExecutor(stream_lines)
+        worker = RuntimeWorker(skills_dir=skills_root, work_root=tmp_path / "runs", executor=executor)
+        done = worker.process_next_run(db, worker_id="w-preserve")
+
+        assert done is not None
+        assert done.status == "COMPLETED"
+        assert done.final_output == "第一步分析完成。\n第二步建议完成。"
+
+
 def test_subprocess_executor_lifecycle_and_nonzero_exit(tmp_path):
     executor = SubprocessClaudeExecutor(claude_bin="dummy-claude")
     workspace = tmp_path / "ws"
@@ -205,19 +246,28 @@ def test_subprocess_executor_lifecycle_and_nonzero_exit(tmp_path):
     mcp_config = tmp_path / "mcp.json"
     mcp_config.write_text("{}", encoding="utf-8")
 
-    # Mock Popen to test non-zero exit code
+    # Mock Popen to test non-zero exit code with stderr written to file (no PIPE deadlock)
     mock_proc = MagicMock()
     mock_proc.stdout = iter(["line1\n", "line2\n"])
     mock_proc.wait.return_value = 1
     mock_proc.poll.return_value = 1
-    mock_proc.stderr.read.return_value = "Token limit exceeded"
 
-    with patch("subprocess.Popen", return_value=mock_proc) as mock_popen:
+    def side_effect_popen(*args, **kwargs):
+        stderr_arg = kwargs.get("stderr")
+        assert stderr_arg is not None
+        assert stderr_arg != subprocess.PIPE  # 避免 PIPE 缓冲区满死锁
+        # 模拟子进程将错误信息输出到 stderr 目标文件
+        stderr_arg.write("Token limit exceeded\n")
+        stderr_arg.flush()
+        return mock_proc
+
+    with patch("subprocess.Popen", side_effect=side_effect_popen) as mock_popen:
         gen = executor.execute("hello", workspace, mcp_config)
         with pytest.raises(RuntimeError) as exc_info:
             list(gen)
         assert "Claude Code exited with 1: Token limit exceeded" in str(exc_info.value)
         mock_popen.assert_called_once()
+        assert (workspace / "claude_stderr.log").exists()
 
     # Mock Popen early break (iterator closes early) to verify termination in finally
     mock_proc_break = MagicMock()
