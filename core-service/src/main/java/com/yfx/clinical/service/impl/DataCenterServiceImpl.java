@@ -37,7 +37,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -126,12 +128,38 @@ public class DataCenterServiceImpl implements DataCenterService {
         Map<Long, Long> map = new HashMap<>();
         if (rows != null) {
             for (Object[] row : rows) {
-                if (row.length >= 2 && row[0] instanceof Long id && row[1] instanceof Number count) {
-                    map.put(id, count.longValue());
+                if (row.length >= 2 && row[0] instanceof Number idNum && row[1] instanceof Number count) {
+                    map.put(idNum.longValue(), count.longValue());
                 }
             }
         }
         return map;
+    }
+
+    private static LocalDateTime parseDateTime(String text, String fieldName) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            String normalized = text.trim();
+            if (normalized.contains(" ") && !normalized.contains("T")) {
+                normalized = normalized.replace(' ', 'T');
+            }
+            return LocalDateTime.parse(normalized);
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("无效的时间格式: " + fieldName + "=" + text);
+        }
+    }
+
+    private static LocalDate parseDate(String text, String fieldName) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(text.trim());
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException("无效的日期格式: " + fieldName + "=" + text);
+        }
     }
 
     @Override
@@ -367,6 +395,9 @@ public class DataCenterServiceImpl implements DataCenterService {
         Long encounterId = null;
         if (request.encounter() != null) {
             CommitClinicalBundleRequest.EncounterRequest encReq = request.encounter();
+            LocalDateTime visitAt = parseDateTime(encReq.visitAt(), "visitAt");
+            LocalDateTime dischargeAt = parseDateTime(encReq.dischargeAt(), "dischargeAt");
+
             Optional<ClinicalEncounter> existing = encounterRepository.findByPatientIdAndEncounterNo(patientId, encReq.encounterNo());
             ClinicalEncounter encounter;
             if (existing.isPresent()) {
@@ -378,8 +409,8 @@ public class DataCenterServiceImpl implements DataCenterService {
                 encounter.setEncounterType(encReq.encounterType());
                 encounter.setDepartment(encReq.department());
                 encounter.setAttendingDoctor(encReq.attendingDoctor());
-                encounter.setVisitAt(encReq.visitAt());
-                encounter.setDischargeAt(encReq.dischargeAt());
+                encounter.setVisitAt(visitAt);
+                encounter.setDischargeAt(dischargeAt);
                 encounter.setChiefComplaint(encReq.chiefComplaint());
                 encounter.setRawEventId(encReq.rawEventId());
                 encounter = encounterRepository.save(encounter);
@@ -393,15 +424,26 @@ public class DataCenterServiceImpl implements DataCenterService {
             String screeningDoctor = (request.encounter() != null && request.encounter().attendingDoctor() != null)
                     ? request.encounter().attendingDoctor() : "SYSTEM";
             for (CommitClinicalBundleRequest.DiagnosisRequest dReq : request.diagnoses()) {
-                Optional<PatientDiagnosis> existingDiag = diagnosisRepository.findByPatientIdAndIcd10Code(patientId, dReq.icd10Code());
-                if (existingDiag.isEmpty()) {
+                LocalDateTime diagnosedAt = parseDateTime(dReq.diagnosedAt(), "diagnosedAt");
+
+                boolean alreadyExists = false;
+                if (dReq.rawEventId() != null) {
+                    alreadyExists = diagnosisRepository.existsByPatientIdAndRawEventIdAndIcd10Code(patientId, dReq.rawEventId(), dReq.icd10Code())
+                            || diagnosisRepository.existsByPatientIdAndRawEventId(patientId, dReq.rawEventId());
+                } else if (encounterId != null) {
+                    alreadyExists = diagnosisRepository.existsByPatientIdAndEncounterIdAndIcd10Code(patientId, encounterId, dReq.icd10Code());
+                } else {
+                    alreadyExists = diagnosisRepository.existsByPatientIdAndIcd10Code(patientId, dReq.icd10Code());
+                }
+
+                if (!alreadyExists) {
                     PatientDiagnosis diag = new PatientDiagnosis();
                     diag.setPatientId(patientId);
                     diag.setEncounterId(encounterId);
                     diag.setIcd10Code(dReq.icd10Code());
                     diag.setDiseaseName(dReq.diseaseName());
                     diag.setDiagnosisType(dReq.diagnosisType() != null ? dReq.diagnosisType() : PatientDiagnosis.TYPE_PRIMARY);
-                    diag.setDiagnosedAt(dReq.diagnosedAt());
+                    diag.setDiagnosedAt(diagnosedAt);
                     diag.setSourceStatus(dReq.sourceStatus() != null ? dReq.sourceStatus() : PatientDiagnosis.STATUS_CONFIRMED);
                     diag.setRawEventId(dReq.rawEventId());
                     diagnosisRepository.save(diag);
@@ -416,19 +458,34 @@ public class DataCenterServiceImpl implements DataCenterService {
         int medicationsCount = 0;
         if (request.medications() != null) {
             for (CommitClinicalBundleRequest.MedicationRequest mReq : request.medications()) {
-                MedicationOrder order = new MedicationOrder();
-                order.setPatientId(patientId);
-                order.setEncounterId(encounterId);
-                order.setDrugName(mReq.drugName());
-                order.setGenericName(mReq.genericName());
-                order.setDosage(mReq.dosage());
-                order.setFrequency(mReq.frequency());
-                order.setRoute(mReq.route() != null ? mReq.route() : MedicationOrder.DEFAULT_ROUTE);
-                order.setStartDate(mReq.startDate());
-                order.setEndDate(mReq.endDate());
-                order.setStatus(mReq.status() != null ? mReq.status() : MedicationOrder.STATUS_ACTIVE);
-                order.setRawEventId(mReq.rawEventId());
-                medicationRepository.save(order);
+                LocalDate startDate = parseDate(mReq.startDate(), "startDate");
+                LocalDate endDate = parseDate(mReq.endDate(), "endDate");
+
+                boolean alreadyExists = false;
+                if (mReq.rawEventId() != null) {
+                    alreadyExists = medicationRepository.existsByPatientIdAndRawEventIdAndGenericName(patientId, mReq.rawEventId(), mReq.genericName())
+                            || medicationRepository.existsByPatientIdAndRawEventId(patientId, mReq.rawEventId());
+                } else if (encounterId != null) {
+                    alreadyExists = medicationRepository.existsByPatientIdAndEncounterIdAndGenericNameAndStartDate(patientId, encounterId, mReq.genericName(), startDate);
+                } else {
+                    alreadyExists = medicationRepository.existsByPatientIdAndGenericNameAndStartDate(patientId, mReq.genericName(), startDate);
+                }
+
+                if (!alreadyExists) {
+                    MedicationOrder order = new MedicationOrder();
+                    order.setPatientId(patientId);
+                    order.setEncounterId(encounterId);
+                    order.setDrugName(mReq.drugName());
+                    order.setGenericName(mReq.genericName());
+                    order.setDosage(mReq.dosage());
+                    order.setFrequency(mReq.frequency());
+                    order.setRoute(mReq.route() != null ? mReq.route() : MedicationOrder.DEFAULT_ROUTE);
+                    order.setStartDate(startDate);
+                    order.setEndDate(endDate);
+                    order.setStatus(mReq.status() != null ? mReq.status() : MedicationOrder.STATUS_ACTIVE);
+                    order.setRawEventId(mReq.rawEventId());
+                    medicationRepository.save(order);
+                }
                 medicationsCount++;
             }
         }
@@ -436,17 +493,31 @@ public class DataCenterServiceImpl implements DataCenterService {
         int reportsCount = 0;
         if (request.reports() != null) {
             for (CommitClinicalBundleRequest.LabReportRequest rReq : request.reports()) {
-                LabExamReport report = new LabExamReport();
-                report.setPatientId(patientId);
-                report.setEncounterId(encounterId);
-                report.setReportType(rReq.reportType());
-                report.setReportName(rReq.reportName());
-                report.setSummaryText(rReq.summaryText());
-                report.setItemsJson(rReq.itemsJson() != null ? rReq.itemsJson() : LabExamReport.DEFAULT_ITEMS_JSON);
-                report.setReportedAt(rReq.reportedAt());
-                report.setAbnormalFlag(rReq.abnormalFlag() != null ? rReq.abnormalFlag() : LabExamReport.FLAG_NORMAL);
-                report.setRawEventId(rReq.rawEventId());
-                reportRepository.save(report);
+                LocalDateTime reportedAt = parseDateTime(rReq.reportedAt(), "reportedAt");
+
+                boolean alreadyExists = false;
+                if (rReq.rawEventId() != null) {
+                    alreadyExists = reportRepository.existsByPatientIdAndRawEventIdAndReportName(patientId, rReq.rawEventId(), rReq.reportName())
+                            || reportRepository.existsByPatientIdAndRawEventId(patientId, rReq.rawEventId());
+                } else if (encounterId != null) {
+                    alreadyExists = reportRepository.existsByPatientIdAndEncounterIdAndReportNameAndReportedAt(patientId, encounterId, rReq.reportName(), reportedAt);
+                } else {
+                    alreadyExists = reportRepository.existsByPatientIdAndReportNameAndReportedAt(patientId, rReq.reportName(), reportedAt);
+                }
+
+                if (!alreadyExists) {
+                    LabExamReport report = new LabExamReport();
+                    report.setPatientId(patientId);
+                    report.setEncounterId(encounterId);
+                    report.setReportType(rReq.reportType());
+                    report.setReportName(rReq.reportName());
+                    report.setSummaryText(rReq.summaryText());
+                    report.setItemsJson(rReq.itemsJson() != null ? rReq.itemsJson() : LabExamReport.DEFAULT_ITEMS_JSON);
+                    report.setReportedAt(reportedAt);
+                    report.setAbnormalFlag(rReq.abnormalFlag() != null ? rReq.abnormalFlag() : LabExamReport.FLAG_NORMAL);
+                    report.setRawEventId(rReq.rawEventId());
+                    reportRepository.save(report);
+                }
                 reportsCount++;
             }
         }
@@ -454,16 +525,30 @@ public class DataCenterServiceImpl implements DataCenterService {
         int documentsCount = 0;
         if (request.documents() != null) {
             for (CommitClinicalBundleRequest.ClinicalDocumentRequest docReq : request.documents()) {
-                ClinicalDocument doc = new ClinicalDocument();
-                doc.setPatientId(patientId);
-                doc.setEncounterId(encounterId);
-                doc.setDocType(docReq.docType());
-                doc.setTitle(docReq.title());
-                doc.setContentText(docReq.contentText());
-                doc.setStructuredJson(docReq.structuredJson() != null ? docReq.structuredJson() : ClinicalDocument.DEFAULT_STRUCTURED_JSON);
-                doc.setAuthoredAt(docReq.authoredAt());
-                doc.setRawEventId(docReq.rawEventId());
-                documentRepository.save(doc);
+                LocalDateTime authoredAt = parseDateTime(docReq.authoredAt(), "authoredAt");
+
+                boolean alreadyExists = false;
+                if (docReq.rawEventId() != null) {
+                    alreadyExists = documentRepository.existsByPatientIdAndRawEventIdAndTitle(patientId, docReq.rawEventId(), docReq.title())
+                            || documentRepository.existsByPatientIdAndRawEventId(patientId, docReq.rawEventId());
+                } else if (encounterId != null) {
+                    alreadyExists = documentRepository.existsByPatientIdAndEncounterIdAndTitle(patientId, encounterId, docReq.title());
+                } else {
+                    alreadyExists = documentRepository.existsByPatientIdAndTitleAndAuthoredAt(patientId, docReq.title(), authoredAt);
+                }
+
+                if (!alreadyExists) {
+                    ClinicalDocument doc = new ClinicalDocument();
+                    doc.setPatientId(patientId);
+                    doc.setEncounterId(encounterId);
+                    doc.setDocType(docReq.docType());
+                    doc.setTitle(docReq.title());
+                    doc.setContentText(docReq.contentText());
+                    doc.setStructuredJson(docReq.structuredJson() != null ? docReq.structuredJson() : ClinicalDocument.DEFAULT_STRUCTURED_JSON);
+                    doc.setAuthoredAt(authoredAt);
+                    doc.setRawEventId(docReq.rawEventId());
+                    documentRepository.save(doc);
+                }
                 documentsCount++;
             }
         }
@@ -471,7 +556,10 @@ public class DataCenterServiceImpl implements DataCenterService {
         int metricsCount = 0;
         if (request.metrics() != null) {
             for (CommitClinicalBundleRequest.MetricRequest metReq : request.metrics()) {
-                LocalDateTime measuredAt = metReq.measuredAt() != null ? metReq.measuredAt() : LocalDateTime.now();
+                LocalDateTime measuredAt = parseDateTime(metReq.measuredAt(), "measuredAt");
+                if (measuredAt == null) {
+                    measuredAt = LocalDateTime.now();
+                }
                 String diseaseCode = metReq.diseaseCode() != null ? metReq.diseaseCode() : "T2DM";
                 String srcSys = metReq.sourceSystem() != null ? metReq.sourceSystem() : "HIS_LIS";
                 String src = metReq.source() != null ? metReq.source() : "BUNDLE";

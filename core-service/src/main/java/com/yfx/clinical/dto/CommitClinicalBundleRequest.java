@@ -40,8 +40,8 @@ public record CommitClinicalBundleRequest(
      * @param encounterType 就诊类型（OUTPATIENT/INPATIENT/EMERGENCY/FOLLOWUP）
      * @param department 就诊科室
      * @param attendingDoctor 经治医生
-     * @param visitAt 就诊时间
-     * @param dischargeAt 出院时间
+     * @param visitAt 就诊时间字符串
+     * @param dischargeAt 出院时间字符串
      * @param chiefComplaint 主诉
      * @param rawEventId 原始事件 ID
      */
@@ -50,11 +50,44 @@ public record CommitClinicalBundleRequest(
             @NotNull String encounterType,
             @NotNull String department,
             String attendingDoctor,
-            @NotNull LocalDateTime visitAt,
-            LocalDateTime dischargeAt,
+            @NotNull String visitAt,
+            String dischargeAt,
             String chiefComplaint,
             Long rawEventId
     ) {
+        /**
+         * 便捷全参构造函数（支持传入 LocalDateTime）。
+         *
+         * @param encounterNo 就诊流水号
+         * @param encounterType 就诊类型
+         * @param department 就诊科室
+         * @param attendingDoctor 经治医生
+         * @param visitAt 就诊时间对象
+         * @param dischargeAt 出院时间对象
+         * @param chiefComplaint 主诉
+         * @param rawEventId 原始事件 ID
+         */
+        public EncounterRequest(
+                String encounterNo,
+                String encounterType,
+                String department,
+                String attendingDoctor,
+                LocalDateTime visitAt,
+                LocalDateTime dischargeAt,
+                String chiefComplaint,
+                Long rawEventId
+        ) {
+            this(
+                    encounterNo,
+                    encounterType,
+                    department,
+                    attendingDoctor,
+                    visitAt != null ? visitAt.toString() : null,
+                    dischargeAt != null ? dischargeAt.toString() : null,
+                    chiefComplaint,
+                    rawEventId
+            );
+        }
     }
 
     /**
@@ -63,7 +96,7 @@ public record CommitClinicalBundleRequest(
      * @param icd10Code ICD-10 疾病编码
      * @param diseaseName 疾病中文名称
      * @param diagnosisType 诊断分类（PRIMARY/COMORBIDITY/COMPLICATION）
-     * @param diagnosedAt 确诊时间
+     * @param diagnosedAt 确诊时间字符串
      * @param sourceStatus 来源状态（CONFIRMED/AI_EXTRACTED）
      * @param rawEventId 原始事件 ID
      */
@@ -71,10 +104,37 @@ public record CommitClinicalBundleRequest(
             @NotNull String icd10Code,
             @NotNull String diseaseName,
             String diagnosisType,
-            @NotNull LocalDateTime diagnosedAt,
+            @NotNull String diagnosedAt,
             String sourceStatus,
             Long rawEventId
     ) {
+        /**
+         * 便捷构造函数（支持传入 LocalDateTime）。
+         *
+         * @param icd10Code ICD-10 编码
+         * @param diseaseName 疾病名称
+         * @param diagnosisType 诊断分类
+         * @param diagnosedAt 确诊时间对象
+         * @param sourceStatus 来源状态
+         * @param rawEventId 原始事件 ID
+         */
+        public DiagnosisRequest(
+                String icd10Code,
+                String diseaseName,
+                String diagnosisType,
+                LocalDateTime diagnosedAt,
+                String sourceStatus,
+                Long rawEventId
+        ) {
+            this(
+                    icd10Code,
+                    diseaseName,
+                    diagnosisType,
+                    diagnosedAt != null ? diagnosedAt.toString() : null,
+                    sourceStatus,
+                    rawEventId
+            );
+        }
     }
 
     /**
@@ -85,8 +145,8 @@ public record CommitClinicalBundleRequest(
      * @param dosage 规格剂量
      * @param frequency 用药频次
      * @param route 给药途径
-     * @param startDate 起始日期
-     * @param endDate 终止日期
+     * @param startDate 起始日期字符串
+     * @param endDate 终止日期字符串
      * @param status 状态（ACTIVE/STOPPED/AI_EXTRACTED）
      * @param rawEventId 原始事件 ID
      */
@@ -96,11 +156,47 @@ public record CommitClinicalBundleRequest(
             @NotNull String dosage,
             @NotNull String frequency,
             String route,
-            @NotNull LocalDate startDate,
-            LocalDate endDate,
+            @NotNull String startDate,
+            String endDate,
             String status,
             Long rawEventId
     ) {
+        /**
+         * 便捷构造函数（支持传入 LocalDate）。
+         *
+         * @param drugName 药品商品名
+         * @param genericName 标准通用名
+         * @param dosage 规格剂量
+         * @param frequency 用药频次
+         * @param route 给药途径
+         * @param startDate 起始日期对象
+         * @param endDate 终止日期对象
+         * @param status 状态
+         * @param rawEventId 原始事件 ID
+         */
+        public MedicationRequest(
+                String drugName,
+                String genericName,
+                String dosage,
+                String frequency,
+                String route,
+                LocalDate startDate,
+                LocalDate endDate,
+                String status,
+                Long rawEventId
+        ) {
+            this(
+                    drugName,
+                    genericName,
+                    dosage,
+                    frequency,
+                    route,
+                    startDate != null ? startDate.toString() : null,
+                    endDate != null ? endDate.toString() : null,
+                    status,
+                    rawEventId
+            );
+        }
     }
 
     /**
@@ -110,7 +206,7 @@ public record CommitClinicalBundleRequest(
      * @param reportName 报告名称
      * @param summaryText 结论摘要
      * @param itemsJson 明细 JSON
-     * @param reportedAt 出具时间
+     * @param reportedAt 出具时间字符串
      * @param abnormalFlag 异常标识（NORMAL/ABNORMAL/CRITICAL）
      * @param rawEventId 原始事件 ID
      */
@@ -119,10 +215,40 @@ public record CommitClinicalBundleRequest(
             @NotNull String reportName,
             String summaryText,
             String itemsJson,
-            @NotNull LocalDateTime reportedAt,
+            @NotNull String reportedAt,
             String abnormalFlag,
             Long rawEventId
     ) {
+        /**
+         * 便捷构造函数（支持传入 LocalDateTime）。
+         *
+         * @param reportType 报告类型
+         * @param reportName 报告名称
+         * @param summaryText 结论摘要
+         * @param itemsJson 明细 JSON
+         * @param reportedAt 出具时间对象
+         * @param abnormalFlag 异常标识
+         * @param rawEventId 原始事件 ID
+         */
+        public LabReportRequest(
+                String reportType,
+                String reportName,
+                String summaryText,
+                String itemsJson,
+                LocalDateTime reportedAt,
+                String abnormalFlag,
+                Long rawEventId
+        ) {
+            this(
+                    reportType,
+                    reportName,
+                    summaryText,
+                    itemsJson,
+                    reportedAt != null ? reportedAt.toString() : null,
+                    abnormalFlag,
+                    rawEventId
+            );
+        }
     }
 
     /**
@@ -132,7 +258,7 @@ public record CommitClinicalBundleRequest(
      * @param title 标题
      * @param contentText 正文纯文本
      * @param structuredJson AI 结构化特征 JSON
-     * @param authoredAt 书写签署时间
+     * @param authoredAt 书写签署时间字符串
      * @param rawEventId 原始事件 ID
      */
     public record ClinicalDocumentRequest(
@@ -140,9 +266,36 @@ public record CommitClinicalBundleRequest(
             @NotNull String title,
             @NotNull String contentText,
             String structuredJson,
-            @NotNull LocalDateTime authoredAt,
+            @NotNull String authoredAt,
             Long rawEventId
     ) {
+        /**
+         * 便捷构造函数（支持传入 LocalDateTime）。
+         *
+         * @param docType 文书类型
+         * @param title 标题
+         * @param contentText 正文内容
+         * @param structuredJson 结构化 JSON
+         * @param authoredAt 书写时间对象
+         * @param rawEventId 原始事件 ID
+         */
+        public ClinicalDocumentRequest(
+                String docType,
+                String title,
+                String contentText,
+                String structuredJson,
+                LocalDateTime authoredAt,
+                Long rawEventId
+        ) {
+            this(
+                    docType,
+                    title,
+                    contentText,
+                    structuredJson,
+                    authoredAt != null ? authoredAt.toString() : null,
+                    rawEventId
+            );
+        }
     }
 
     /**
@@ -154,7 +307,7 @@ public record CommitClinicalBundleRequest(
      * @param externalCode 外部指标编码
      * @param sourceUnit 原始工程单位
      * @param value 测量数值
-     * @param measuredAt 测量时间
+     * @param measuredAt 测量时间字符串
      * @param source 数据来源类型
      * @param processedBy 处理通道
      * @param contextTagsJson 上下文标签 JSON
@@ -166,10 +319,49 @@ public record CommitClinicalBundleRequest(
             @NotNull String externalCode,
             @NotNull String sourceUnit,
             @NotNull Double value,
-            LocalDateTime measuredAt,
+            String measuredAt,
             String source,
             String processedBy,
             String contextTagsJson
     ) {
+        /**
+         * 便捷构造函数（支持传入 LocalDateTime）。
+         *
+         * @param diseaseCode 专病编码
+         * @param rawEventId 原始事件 ID
+         * @param sourceSystem 数据来源系统
+         * @param externalCode 外部指标编码
+         * @param sourceUnit 原始单位
+         * @param value 测量数值
+         * @param measuredAt 测量时间对象
+         * @param source 数据来源说明
+         * @param processedBy 处理通道
+         * @param contextTagsJson 上下文标签
+         */
+        public MetricRequest(
+                String diseaseCode,
+                Long rawEventId,
+                String sourceSystem,
+                String externalCode,
+                String sourceUnit,
+                Double value,
+                LocalDateTime measuredAt,
+                String source,
+                String processedBy,
+                String contextTagsJson
+        ) {
+            this(
+                    diseaseCode,
+                    rawEventId,
+                    sourceSystem,
+                    externalCode,
+                    sourceUnit,
+                    value,
+                    measuredAt != null ? measuredAt.toString() : null,
+                    source,
+                    processedBy,
+                    contextTagsJson
+            );
+        }
     }
 }

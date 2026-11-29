@@ -51,4 +51,27 @@ public record PatientDiagnosisResponse(
                 diagnosis.getRawEventId()
         );
     }
+
+    /**
+     * 将诊断实体对象转换为脱敏后的响应 DTO（抹除患者 ID）。
+     *
+     * @param diagnosis 诊断实体
+     * @return 脱敏后的诊断响应 DTO
+     */
+    public static PatientDiagnosisResponse deidentifiedFrom(PatientDiagnosis diagnosis) {
+        if (diagnosis == null) {
+            return null;
+        }
+        return new PatientDiagnosisResponse(
+                diagnosis.getId(),
+                null,
+                diagnosis.getEncounterId(),
+                diagnosis.getIcd10Code(),
+                diagnosis.getDiseaseName(),
+                diagnosis.getDiagnosisType(),
+                diagnosis.getDiagnosedAt(),
+                diagnosis.getSourceStatus(),
+                diagnosis.getRawEventId()
+        );
+    }
 }

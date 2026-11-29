@@ -8,6 +8,7 @@ import com.yfx.clinical.entity.AlertEvent;
 import com.yfx.clinical.entity.ClinicalEncounter;
 import com.yfx.clinical.entity.PatientEnrollment;
 import com.yfx.clinical.entity.PatientProfile;
+import com.yfx.clinical.entity.RawClinicalEvent;
 import com.yfx.clinical.repository.AlertEventRepository;
 import com.yfx.clinical.repository.ClinicalDocumentRepository;
 import com.yfx.clinical.repository.ClinicalEncounterRepository;
@@ -16,6 +17,7 @@ import com.yfx.clinical.repository.MedicationOrderRepository;
 import com.yfx.clinical.repository.PatientDiagnosisRepository;
 import com.yfx.clinical.repository.PatientEnrollmentRepository;
 import com.yfx.clinical.repository.PatientProfileRepository;
+import com.yfx.clinical.repository.RawClinicalEventRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * 医疗 AI 数据中心核心业务服务集成测试。
@@ -67,6 +70,9 @@ class DataCenterServiceTest {
 
     @Autowired
     private AlertEventRepository alertEventRepository;
+
+    @Autowired
+    private RawClinicalEventRepository rawEventRepository;
 
     @Test
     @DisplayName("测试单患者数据质量评分：满分100分与各维度权重明细及缺失提示")
@@ -265,5 +271,134 @@ class DataCenterServiceTest {
 
         List<PatientDataQualityResponse> allQuality = dataCenterService.getAllPatientsQuality();
         assertThat(allQuality).isNotEmpty();
+    }
+
+    @Test
+    @DisplayName("测试 commitBundle 重试幂等性：相同 rawEventId 不产生重复就诊、诊断、用药、报告与文书")
+    void testCommitBundleRetryIdempotencyWithSameRawEventId() {
+        PatientProfile p = patientEnrollmentService.createPatient(
+                "P-DC-RETRY", "重试幂等", "M", LocalDate.of(1978, 9, 9), "13900009999", "{}"
+        );
+
+        RawClinicalEvent raw = new RawClinicalEvent();
+        raw.setSourceSystem("HIS");
+        raw.setExternalEventId("EXT-RETRY-01");
+        raw.setPatientRef(p.getPatientNo());
+        raw.setEventType("EMR");
+        raw.setPayloadJson("{}");
+        raw.setProcessStatus("RECEIVED");
+        raw = rawEventRepository.save(raw);
+        Long rawEventId = raw.getId();
+
+        CommitClinicalBundleRequest bundle = new CommitClinicalBundleRequest(
+                p.getId(),
+                p.getPatientPseudoId(),
+                new CommitClinicalBundleRequest.EncounterRequest(
+                        "ENC-RETRY-01", "OUTPATIENT", "心内科", "钱医生",
+                        "2026-11-29T10:00:00", null, "阵发性心悸3天", rawEventId
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "I10", "原发性高血压", "PRIMARY",
+                                "2026-11-29T10:15:00", "CONFIRMED", rawEventId
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "络活喜", "苯磺酸氨氯地平片", "5mg", "Qd", "口服",
+                                "2026-11-29", null, "ACTIVE", rawEventId
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "ECG", "常规心电图报告", "正常心电图", "[]",
+                                "2026-11-29T10:30:00", "NORMAL", rawEventId
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "OUTPATIENT_NOTE", "门诊病历", "患者常规复诊，诉血压平稳...",
+                                "{}", "2026-11-29T10:20:00", rawEventId
+                        )
+                ),
+                List.of(),
+                null,
+                "BATCH-RETRY-01"
+        );
+
+        // 第一次提交
+        Map<String, Object> firstCommit = dataCenterService.commitBundle(bundle);
+        assertThat(firstCommit.get("success")).isEqualTo(true);
+
+        assertThat(encounterRepository.findByPatientIdOrderByVisitAtDesc(p.getId())).hasSize(1);
+        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(1);
+        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(1);
+        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(1);
+        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(1);
+
+        // 第二次重试提交相同 bundle（相同 rawEventId 与流水号）
+        Map<String, Object> retryCommit = dataCenterService.commitBundle(bundle);
+        assertThat(retryCommit.get("success")).isEqualTo(true);
+
+        // 验证子实体绝对不产生任何重复记录
+        assertThat(encounterRepository.findByPatientIdOrderByVisitAtDesc(p.getId())).hasSize(1);
+        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(1);
+        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(1);
+        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(1);
+        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("测试时间日期格式非法时安全抛出 IllegalArgumentException")
+    void testCommitBundleMalformedDateTimeThrowsIllegalArgumentException() {
+        PatientProfile p = patientEnrollmentService.createPatient(
+                "P-DC-MALFORMED", "非法时间", "F", LocalDate.of(1986, 6, 6), "13900006666", "{}"
+        );
+
+        // 1. visitAt 格式非法
+        CommitClinicalBundleRequest badVisitAtBundle = new CommitClinicalBundleRequest(
+                p.getId(),
+                p.getPatientPseudoId(),
+                new CommitClinicalBundleRequest.EncounterRequest(
+                        "ENC-BAD-01", "OUTPATIENT", "内分泌科", "李医生",
+                        "not-a-datetime", null, "主诉", null
+                ),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                null,
+                "BATCH-BAD-01"
+        );
+
+        IllegalArgumentException ex1 = assertThrows(IllegalArgumentException.class, () ->
+                dataCenterService.commitBundle(badVisitAtBundle)
+        );
+        assertThat(ex1.getMessage()).contains("无效的时间格式").contains("visitAt");
+
+        // 2. measuredAt 格式非法
+        CommitClinicalBundleRequest badMeasuredAtBundle = new CommitClinicalBundleRequest(
+                p.getId(),
+                p.getPatientPseudoId(),
+                null,
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(),
+                List.of(
+                        new CommitClinicalBundleRequest.MetricRequest(
+                                "T2DM", null, "HIS_LIS", "FBG", "mmol/L",
+                                7.0, "2026-99-99 99:99:99", "HIS", "DOCTOR", "{}"
+                        )
+                ),
+                null,
+                "BATCH-BAD-02"
+        );
+
+        IllegalArgumentException ex2 = assertThrows(IllegalArgumentException.class, () ->
+                dataCenterService.commitBundle(badMeasuredAtBundle)
+        );
+        assertThat(ex2.getMessage()).contains("无效的时间格式").contains("measuredAt");
     }
 }

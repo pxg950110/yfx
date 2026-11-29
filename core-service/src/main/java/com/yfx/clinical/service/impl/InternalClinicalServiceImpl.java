@@ -75,6 +75,7 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
 
     private static final int AGE_BUCKET_SIZE = 10;
     private static final int AGE_BUCKET_OFFSET = 9;
+    private static final int MAX_NOTE_SUMMARY_LENGTH = 300;
 
     private final String expectedToken;
     private final PatientProfileRepository profileRepository;
@@ -202,22 +203,22 @@ public class InternalClinicalServiceImpl implements InternalClinicalService {
 
         List<PatientDiagnosisResponse> diagnoses = diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(patient.getId())
                 .stream()
-                .map(PatientDiagnosisResponse::from)
+                .map(PatientDiagnosisResponse::deidentifiedFrom)
                 .toList();
 
         List<MedicationOrderResponse> medications = medicationRepository.findByPatientIdOrderByStartDateDesc(patient.getId())
                 .stream()
-                .map(MedicationOrderResponse::from)
+                .map(MedicationOrderResponse::deidentifiedFrom)
                 .toList();
 
         List<LabExamReportResponse> recentReports = reportRepository.findTop20ByPatientIdOrderByReportedAtDesc(patient.getId())
                 .stream()
-                .map(LabExamReportResponse::from)
+                .map(LabExamReportResponse::deidentifiedFrom)
                 .toList();
 
         List<ClinicalDocumentResponse> clinicalNoteSummaries = documentRepository.findByPatientIdOrderByAuthoredAtDesc(patient.getId())
                 .stream()
-                .map(ClinicalDocumentResponse::from)
+                .map(ClinicalDocumentResponse::deidentifiedFrom)
                 .toList();
 
         int dataQualityScore = dataCenterService.computePatientQuality(patient.getId()).score();

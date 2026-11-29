@@ -1,5 +1,6 @@
 package com.yfx.clinical.controller;
 
+import com.yfx.clinical.dto.CommitClinicalBundleRequest;
 import com.yfx.clinical.entity.InternalAccessAudit;
 import com.yfx.clinical.entity.MetricRecord;
 import com.yfx.clinical.entity.RawClinicalEvent;
@@ -7,6 +8,7 @@ import com.yfx.clinical.repository.DiseaseTemplateRepository;
 import com.yfx.clinical.repository.InternalAccessAuditRepository;
 import com.yfx.clinical.repository.MetricRecordRepository;
 import com.yfx.clinical.repository.RawClinicalEventRepository;
+import com.yfx.clinical.service.DataCenterService;
 import com.yfx.clinical.service.PatientEnrollmentService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -48,6 +50,9 @@ class InternalClinicalControllerTest {
 
     @Autowired
     private PatientEnrollmentService enrollmentService;
+
+    @Autowired
+    private DataCenterService dataCenterService;
 
     @Autowired
     private RawClinicalEventRepository rawEventRepository;
@@ -305,5 +310,60 @@ class InternalClinicalControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.recentMetrics", hasSize(20)))
                 .andExpect(jsonPath("$.recentMetrics[0].measuredAt").value("2026-11-29T11:00:00"));
+    }
+
+    @Test
+    @DisplayName("测试脱敏摘要接口确保就诊、诊断、用药、报告及文书中的内部patientId均被抹除不可见")
+    void testDeidentifiedSummaryStripsPatientIdFromAllChildCollections() throws Exception {
+        var patient = enrollmentService.createPatient("P-INT-DEID-CHILD", "脱敏明细", "M", LocalDate.of(1985, 5, 5), "13800005555", "{}");
+
+        CommitClinicalBundleRequest bundle = new CommitClinicalBundleRequest(
+                patient.getId(),
+                patient.getPatientPseudoId(),
+                new CommitClinicalBundleRequest.EncounterRequest(
+                        "ENC-DEID-01", "OUTPATIENT", "内分泌科", "张医生",
+                        "2026-11-29T10:00:00", null, "常规随访", null
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "E11.9", "2型糖尿病", "PRIMARY",
+                                "2026-11-29T10:10:00", "CONFIRMED", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "格华止", "二甲双胍片", "0.5g", "Bid", "口服",
+                                "2026-11-29", null, "ACTIVE", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "LAB", "生化检验单", "血糖轻度升高", "[]",
+                                "2026-11-29T10:20:00", "NORMAL", null
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "OUTPATIENT_NOTE", "随访病历", "患者常规复诊，各项指标基本平稳...",
+                                "{}", "2026-11-29T10:15:00", null
+                        )
+                ),
+                List.of(),
+                null,
+                "BATCH-DEID-01"
+        );
+        dataCenterService.commitBundle(bundle);
+
+        mockMvc.perform(get("/internal/v1/patients/" + patient.getPatientPseudoId() + "/summary")
+                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
+                        .header(HEADER_ACTOR_ROLE, "DOCTOR")
+                        .header(HEADER_ACTOR_ID, "DOC-1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.encounters[0].patientId").doesNotExist())
+                .andExpect(jsonPath("$.encounters[0].attendingDoctor").doesNotExist())
+                .andExpect(jsonPath("$.diagnoses[0].patientId").doesNotExist())
+                .andExpect(jsonPath("$.medications[0].patientId").doesNotExist())
+                .andExpect(jsonPath("$.recentReports[0].patientId").doesNotExist())
+                .andExpect(jsonPath("$.clinicalNoteSummaries[0].patientId").doesNotExist());
     }
 }

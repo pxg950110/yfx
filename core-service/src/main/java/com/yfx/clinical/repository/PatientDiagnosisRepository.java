@@ -30,6 +30,44 @@ public interface PatientDiagnosisRepository extends JpaRepository<PatientDiagnos
     Optional<PatientDiagnosis> findByPatientIdAndIcd10Code(Long patientId, String icd10Code);
 
     /**
+     * 检查患者指定原始事件的诊断记录是否存在。
+     *
+     * @param patientId 患者 ID
+     * @param rawEventId 原始事件 ID
+     * @return 是否存在
+     */
+    boolean existsByPatientIdAndRawEventId(Long patientId, Long rawEventId);
+
+    /**
+     * 检查患者指定原始事件及 ICD-10 编码的诊断记录是否存在。
+     *
+     * @param patientId 患者 ID
+     * @param rawEventId 原始事件 ID
+     * @param icd10Code ICD-10 编码
+     * @return 是否存在
+     */
+    boolean existsByPatientIdAndRawEventIdAndIcd10Code(Long patientId, Long rawEventId, String icd10Code);
+
+    /**
+     * 检查患者指定就诊及 ICD-10 编码的诊断记录是否存在。
+     *
+     * @param patientId 患者 ID
+     * @param encounterId 就诊 ID
+     * @param icd10Code ICD-10 编码
+     * @return 是否存在
+     */
+    boolean existsByPatientIdAndEncounterIdAndIcd10Code(Long patientId, Long encounterId, String icd10Code);
+
+    /**
+     * 检查患者指定 ICD-10 编码的诊断记录是否存在。
+     *
+     * @param patientId 患者 ID
+     * @param icd10Code ICD-10 编码
+     * @return 是否存在
+     */
+    boolean existsByPatientIdAndIcd10Code(Long patientId, String icd10Code);
+
+    /**
      * 统计指定患者的诊断记录数量。
      *
      * @param patientId 患者 ID

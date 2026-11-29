@@ -51,4 +51,31 @@ public record ClinicalDocumentResponse(
                 document.getRawEventId()
         );
     }
+
+    /**
+     * 将病历文书实体转换为脱敏后的响应 DTO（抹除患者 ID，并将内容摘要截断至至多 300 字符）。
+     *
+     * @param document 文书实体
+     * @return 脱敏后的文书响应 DTO
+     */
+    public static ClinicalDocumentResponse deidentifiedFrom(ClinicalDocument document) {
+        if (document == null) {
+            return null;
+        }
+        String text = document.getContentText();
+        if (text != null && text.length() > 300) {
+            text = text.substring(0, 300) + "...";
+        }
+        return new ClinicalDocumentResponse(
+                document.getId(),
+                null,
+                document.getEncounterId(),
+                document.getDocType(),
+                document.getTitle(),
+                text,
+                document.getStructuredJson(),
+                document.getAuthoredAt(),
+                document.getRawEventId()
+        );
+    }
 }

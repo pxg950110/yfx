@@ -212,7 +212,7 @@ class DataCenterControllerTest {
                 ),
                 List.of(
                         new CommitClinicalBundleRequest.ClinicalDocumentRequest(
-                                "OUTPATIENT_NOTE", "心内门诊病历", "患者自觉胸闷，测血压偏高...",
+                                "OUTPATIENT_NOTE", "心内门诊病历", "患者自觉胸闷，测血压偏高，近期伴睡眠质量下降，建议低盐低脂饮食配合规律服药。".repeat(10),
                                 "{}", LocalDateTime.of(2026, 11, 29, 10, 20), null
                         )
                 ),
@@ -241,6 +241,7 @@ class DataCenterControllerTest {
                 .andExpect(jsonPath("$.medications[0].drugName").value("络活喜"))
                 .andExpect(jsonPath("$.recentReports", hasSize(1)))
                 .andExpect(jsonPath("$.clinicalNoteSummaries", hasSize(1)))
+                .andExpect(jsonPath("$.clinicalNoteSummaries[0].contentText", org.hamcrest.Matchers.endsWith("...")))
                 .andExpect(jsonPath("$.dataQualityScore").isNumber());
     }
 }

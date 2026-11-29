@@ -60,4 +60,30 @@ public record MedicationOrderResponse(
                 order.getRawEventId()
         );
     }
+
+    /**
+     * 将用药医嘱实体转换为脱敏后的响应 DTO（抹除患者 ID）。
+     *
+     * @param order 医嘱实体
+     * @return 脱敏后的医嘱响应 DTO
+     */
+    public static MedicationOrderResponse deidentifiedFrom(MedicationOrder order) {
+        if (order == null) {
+            return null;
+        }
+        return new MedicationOrderResponse(
+                order.getId(),
+                null,
+                order.getEncounterId(),
+                order.getDrugName(),
+                order.getGenericName(),
+                order.getDosage(),
+                order.getFrequency(),
+                order.getRoute(),
+                order.getStartDate(),
+                order.getEndDate(),
+                order.getStatus(),
+                order.getRawEventId()
+        );
+    }
 }

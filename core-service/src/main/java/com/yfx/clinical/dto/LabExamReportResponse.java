@@ -54,4 +54,28 @@ public record LabExamReportResponse(
                 report.getRawEventId()
         );
     }
+
+    /**
+     * 将检验检查报告实体转换为脱敏后的响应 DTO（抹除患者 ID）。
+     *
+     * @param report 报告实体
+     * @return 脱敏后的报告响应 DTO
+     */
+    public static LabExamReportResponse deidentifiedFrom(LabExamReport report) {
+        if (report == null) {
+            return null;
+        }
+        return new LabExamReportResponse(
+                report.getId(),
+                null,
+                report.getEncounterId(),
+                report.getReportType(),
+                report.getReportName(),
+                report.getSummaryText(),
+                report.getItemsJson(),
+                report.getReportedAt(),
+                report.getAbnormalFlag(),
+                report.getRawEventId()
+        );
+    }
 }
