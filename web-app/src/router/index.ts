@@ -19,9 +19,9 @@ export const routes: RouteRecordRaw[] = [
       { path: "", redirect: "/doctor/queue" },
       { path: "queue", component: () => import("@/views/doctor/DoctorQueueView.vue") },
       { path: "patients/:id", component: () => import("@/views/doctor/Patient360View.vue") },
-      { path: "knowledge", component: () => loadView("@/views/doctor/KnowledgeCenterView.vue") },
-      { path: "research", component: () => loadView("@/views/doctor/ResearchWorkspaceView.vue") },
-      { path: "config", component: () => loadView("@/views/doctor/DiseaseConfigView.vue") },
+      { path: "knowledge", component: () => import("@/views/doctor/KnowledgeCenterView.vue") },
+      { path: "research", component: () => import("@/views/doctor/ResearchWorkspaceView.vue") },
+      { path: "config", component: () => import("@/views/doctor/DiseaseConfigView.vue") },
     ],
   },
   {
