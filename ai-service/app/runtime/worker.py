@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 import json
+import logging
 from pathlib import Path
 import shutil
 import subprocess
@@ -13,6 +14,8 @@ from sqlalchemy.orm import Session
 from app.mcp_servers.profiles import build_mcp_config
 from app.runtime.models import AgentRun
 from app.runtime.queue import RunQueueService
+
+logger = logging.getLogger(__name__)
 
 ROLE_SKILL_MAP: dict[str, str] = {
     "ENRICHER": "data-enricher",
@@ -204,7 +207,14 @@ class RuntimeWorker:
             生成的 mcp_config.json 绝对路径。
         """
         workspace.mkdir(parents=True, exist_ok=True)
-        skill_name = ROLE_SKILL_MAP.get(run.role_profile) or DISEASE_SKILL_MAP.get(run.disease_code, "disease-t2dm")
+        skill_name = ROLE_SKILL_MAP.get(run.role_profile) or DISEASE_SKILL_MAP.get(run.disease_code)
+        if not skill_name:
+            candidate = f"disease-{run.disease_code.lower()}" if run.disease_code else "disease-t2dm"
+            if (self._skills_dir / candidate).exists():
+                skill_name = candidate
+            else:
+                logger.warning("No skill found for disease_code=%s, falling back to disease-t2dm", run.disease_code)
+                skill_name = "disease-t2dm"
         skill_src = self._skills_dir / skill_name
         if skill_src.exists():
             for item in skill_src.iterdir():
