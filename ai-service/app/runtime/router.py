@@ -1,7 +1,10 @@
 """Agent 运行编排、富集分流与科研纳排 REST 及 SSE 路由模块。"""
 
 import json
-from fastapi import APIRouter, Depends, HTTPException
+import time
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -46,7 +49,7 @@ class CreateRunRequest(BaseModel):
     role_profile: str
     disease_code: str
     prompt: str
-    priority: str = "interactive"
+    priority: Literal["interactive", "background"] = "interactive"
     context: dict = Field(default_factory=dict)
     metrics: dict[str, float] | None = None
 
@@ -136,16 +139,44 @@ def get_agent_run(run_id: int, db: Session = Depends(get_db)):
 
 
 @agent_router.get("/agent/runs/{run_id}/stream")
-def stream_agent_run(run_id: int, db: Session = Depends(get_db)):
+def stream_agent_run(
+    run_id: int,
+    poll_interval: float = Query(0.2, gt=0),
+    max_wait_seconds: float = Query(30.0, ge=0),
+    db: Session = Depends(get_db),
+):
     """通过 SSE 持续向客户端推送 Run 的执行事件轨迹与完成状态。"""
-    run = RunQueueService().get_run(db, run_id)
+    q = RunQueueService()
+    run = q.get_run(db, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
 
     def event_gen():
-        for evt in run.events:
-            yield f"event: {evt.event_type}\ndata: {evt.payload_json}\n\n"
-        yield f"event: status\ndata: {json.dumps({'status': run.status, 'final_output': run.final_output}, ensure_ascii=False)}\n\n"
+        start_time = time.time()
+        last_event_id = 0
+        current_run = run
+
+        for evt in current_run.events:
+            if evt.id > last_event_id:
+                last_event_id = evt.id
+                yield f"event: {evt.event_type}\ndata: {evt.payload_json}\n\n"
+
+        while (
+            current_run.status not in {"COMPLETED", "FAILED", "CANCELLED"}
+            and (time.time() - start_time) < max_wait_seconds
+        ):
+            time.sleep(poll_interval)
+            db.expire_all()
+            refreshed = q.get_run(db, run_id)
+            if refreshed is None:
+                break
+            current_run = refreshed
+            for evt in current_run.events:
+                if evt.id > last_event_id:
+                    last_event_id = evt.id
+                    yield f"event: {evt.event_type}\ndata: {evt.payload_json}\n\n"
+
+        yield f"event: status\ndata: {json.dumps({'status': current_run.status, 'final_output': current_run.final_output}, ensure_ascii=False)}\n\n"
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 

@@ -1,3 +1,5 @@
+import threading
+import time
 from unittest.mock import MagicMock
 from fastapi.testclient import TestClient
 import httpx
@@ -13,6 +15,7 @@ from app.enrichment.service import (
 )
 from app.main import app
 from app.research.service import AnthropicCriteriaTranslator, CohortCriteria
+from app.runtime.queue import RunQueueService
 from app.runtime.router import (
     get_core_bridge,
     get_enrichment_extractor,
@@ -87,7 +90,7 @@ def test_agent_redline_short_circuit_enrichment_gate_and_research_stats():
         assert normal_data["status"] == "ENQUEUED"
         run_id = normal_data["id"]
 
-        sse_resp = client.get(f"/api/ai/v1/agent/runs/{run_id}/stream")
+        sse_resp = client.get(f"/api/ai/v1/agent/runs/{run_id}/stream", params={"max_wait_seconds": 0})
         assert sse_resp.status_code == 200
         assert "text/event-stream" in sse_resp.headers["content-type"]
         assert "status" in sse_resp.text
@@ -173,6 +176,84 @@ def test_invalid_role_profile_returns_400():
         })
         assert resp.status_code == 400
         assert "Invalid role profile" in resp.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_invalid_priority_returns_422():
+    """验证非法 priority 传参由 Pydantic 校验返回 HTTP 422。"""
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    init_sqlite_schema(engine)
+    Session = create_session_factory(engine)
+
+    def override_db():
+        with Session() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        client = TestClient(app)
+        resp = client.post("/api/ai/v1/agent/runs", json={
+            "role_profile": "DOCTOR_COPILOT",
+            "disease_code": "T2DM",
+            "prompt": "测试非法优先级",
+            "priority": "super_urgent",
+        })
+        assert resp.status_code == 422
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_agent_run_sse_live_streaming_incremental_events():
+    """验证在 SSE 连接保持开启期间，异步注入的执行事件能够增量消费并在完成时返回最终状态。"""
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    init_sqlite_schema(engine)
+    Session = create_session_factory(engine)
+
+    def override_db():
+        with Session() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_db
+    try:
+        client = TestClient(app)
+        run_resp = client.post("/api/ai/v1/agent/runs", json={
+            "role_profile": "DOCTOR_COPILOT",
+            "disease_code": "T2DM",
+            "prompt": "流式测试任务",
+        })
+        assert run_resp.status_code == 200
+        run_id = run_resp.json()["id"]
+
+        def background_worker():
+            time.sleep(0.05)
+            with Session() as bg_db:
+                q = RunQueueService()
+                q.mark_running(bg_db, run_id)
+                q.append_event(bg_db, run_id, "tool_call", {"tool": "get_patient_summary"})
+                time.sleep(0.05)
+                q.append_event(bg_db, run_id, "text", {"chunk": "已获取病历"})
+                time.sleep(0.05)
+                q.complete_run(bg_db, run_id, final_output="分析完成")
+
+        worker_thread = threading.Thread(target=background_worker)
+        worker_thread.start()
+
+        sse_resp = client.get(
+            f"/api/ai/v1/agent/runs/{run_id}/stream",
+            params={"poll_interval": 0.02, "max_wait_seconds": 3.0},
+        )
+        worker_thread.join()
+
+        assert sse_resp.status_code == 200
+        text = sse_resp.text
+        assert "event: tool_call" in text
+        assert "get_patient_summary" in text
+        assert "event: text" in text
+        assert "已获取病历" in text
+        assert "event: status" in text
+        assert "COMPLETED" in text
+        assert "分析完成" in text
     finally:
         app.dependency_overrides.clear()
 
@@ -282,6 +363,18 @@ def test_anthropic_criteria_translator_refusal_and_normal():
     assert res_normal["maxAge"] == 65
     assert res_normal["metricCode"] == "sbp"
     assert res_normal["minMetricValue"] == 140.0
+
+    # 验证模型返回非合法 JSON 时优雅降级返回默认结构字典
+    mock_block_malformed = MagicMock()
+    mock_block_malformed.type = "text"
+    mock_block_malformed.text = "This is not valid json at all!"
+    mock_resp_malformed = MagicMock()
+    mock_resp_malformed.stop_reason = "end_turn"
+    mock_resp_malformed.content = [mock_block_malformed]
+    mock_client.beta.messages.create.return_value = mock_resp_malformed
+
+    res_malformed = translator.translate("破损输出解析", "T2DM")
+    assert res_malformed == CohortCriteria().model_dump()
 
     # 校验 SDK 参数
     kwargs = mock_client.beta.messages.create.call_args.kwargs

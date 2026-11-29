@@ -1,9 +1,10 @@
 """临床科研纳排规则大模型转化与确定性统计执行模块。"""
 
+import functools
 import importlib.util
 import json
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import anthropic
 from pydantic import BaseModel
@@ -54,14 +55,25 @@ class AnthropicCriteriaTranslator:
         if resp.stop_reason == "refusal":
             return CohortCriteria().model_dump()
         text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text" or hasattr(b, "text"))
-        return json.loads(text)
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            return CohortCriteria().model_dump()
+
+
+@functools.lru_cache(maxsize=1)
+def _load_clinical_stats_module() -> Any:
+    """按路径动态加载并缓存科研统计分析模块。"""
+    script_path = Path(__file__).resolve().parents[3] / "skills" / "clinical-researcher" / "scripts" / "run_clinical_stats.py"
+    spec = importlib.util.spec_from_file_location("run_clinical_stats", script_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Failed to load clinical stats module from {script_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def run_deterministic_stats(rows: list[dict], numeric_cols: list[str], group_col: str = "group_arm") -> dict:
     """调用专病技能脚本中的确定性统计引擎计算 Table 1 与生存分析指标。"""
-    script_path = Path(__file__).resolve().parents[3] / "skills" / "clinical-researcher" / "scripts" / "run_clinical_stats.py"
-    spec = importlib.util.spec_from_file_location("run_clinical_stats", script_path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    mod = _load_clinical_stats_module()
     return mod.compute_table1_and_survival(rows, numeric_cols=numeric_cols, group_col=group_col)
