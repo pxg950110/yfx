@@ -1,0 +1,60 @@
+import { createRouter, createWebHistory, type RouterHistory, type RouteRecordRaw } from "vue-router";
+import { useAuthStore } from "@/stores/auth";
+
+export const routes: RouteRecordRaw[] = [
+  { path: "/", redirect: "/login" },
+  { path: "/login", component: () => import("@/views/LoginView.vue") },
+  {
+    path: "/doctor",
+    meta: { role: "DOCTOR" },
+    component: () => import("@/layouts/DoctorLayout.vue"),
+    children: [
+      { path: "", redirect: "/doctor/queue" },
+      { path: "queue", component: () => import("@/views/doctor/DoctorQueueView.vue") },
+      { path: "patients/:id", component: () => import("@/views/doctor/Patient360View.vue") },
+      { path: "knowledge", component: () => import("@/views/doctor/KnowledgeCenterView.vue") },
+      { path: "research", component: () => import("@/views/doctor/ResearchWorkspaceView.vue") },
+      { path: "config", component: () => import("@/views/doctor/DiseaseConfigView.vue") },
+    ],
+  },
+  {
+    path: "/patient",
+    meta: { role: "PATIENT" },
+    component: () => import("@/layouts/PatientLayout.vue"),
+    children: [
+      { path: "", redirect: "/patient/home" },
+      { path: "home", component: () => import("@/views/patient/PatientHomeView.vue") },
+      { path: "chat", component: () => import("@/views/patient/PatientChatView.vue") },
+    ],
+  },
+];
+
+/**
+ * Creates the Vue Router instance with role-based navigation guards.
+ *
+ * @param history Optional custom router history (e.g. MemoryHistory for testing).
+ * @returns Configured Vue Router instance.
+ */
+export function createAppRouter(history?: RouterHistory) {
+  const router = createRouter({
+    history: history ?? createWebHistory(),
+    routes,
+  });
+
+  router.beforeEach((to) => {
+    const auth = useAuthStore();
+    if (to.path === "/login") {
+      return true;
+    }
+    if (!auth.isAuthenticated) {
+      return "/login";
+    }
+    const requiredRole = to.matched.find((r) => r.meta?.role)?.meta?.role;
+    if (requiredRole && requiredRole !== auth.role) {
+      return auth.role === "PATIENT" ? "/patient/home" : "/doctor/queue";
+    }
+    return true;
+  });
+
+  return router;
+}
