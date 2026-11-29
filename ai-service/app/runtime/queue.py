@@ -2,7 +2,7 @@
 
 from datetime import datetime
 import json
-from sqlalchemy import case, select
+from sqlalchemy import case, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.runtime.models import AgentRun, AgentRunEvent
@@ -57,13 +57,18 @@ class RunQueueService:
     def claim_next_run(self, db: Session, worker_id: str) -> AgentRun | None:
         """抢占队列中下一个待执行的 Run，前台交互任务优先于后台批处理。
 
+        对 PostgreSQL 采用 with_for_update(skip_locked=True) 避免行级锁竞争与重复抢占；
+        SQLite 及其他方言通过原子条件更新进行并发防重兜底。
+
         Args:
             db: 数据库会话。
             worker_id: 抢占任务的执行 Worker 标识。
 
         Returns:
-            抢占成功的 AgentRun 实例，队列为空时返回 None。
+            抢占成功的 AgentRun 实例，队列为空或无可用任务时返回 None。
         """
+        bind = getattr(db, "bind", None) or (db.get_bind() if hasattr(db, "get_bind") else None)
+        is_postgres = bool(bind and getattr(bind, "dialect", None) and bind.dialect.name == "postgresql")
         prio_order = case((AgentRun.priority == "interactive", 0), else_=1)
         stmt = (
             select(AgentRun)
@@ -71,11 +76,29 @@ class RunQueueService:
             .order_by(prio_order.asc(), AgentRun.id.asc())
             .limit(1)
         )
+        if is_postgres:
+            stmt = stmt.with_for_update(skip_locked=True)
+            run = db.scalar(stmt)
+            if run is None:
+                return None
+            run.status = "CLAIMED"
+            run.worker_id = worker_id
+            db.commit()
+            db.refresh(run)
+            return run
+
+        # SQLite 及其他方言的回退原子条件更新
         run = db.scalar(stmt)
         if run is None:
             return None
-        run.status = "CLAIMED"
-        run.worker_id = worker_id
+        res = db.execute(
+            update(AgentRun)
+            .where(AgentRun.id == run.id, AgentRun.status == "ENQUEUED")
+            .values(status="CLAIMED", worker_id=worker_id)
+        )
+        if res.rowcount == 0:
+            db.rollback()
+            return self.claim_next_run(db, worker_id)
         db.commit()
         db.refresh(run)
         return run

@@ -1,7 +1,7 @@
 """Agent 运行时数据模型定义，包含会话、单次执行 Run 及流式事件轨迹表。"""
 
 from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -22,7 +22,10 @@ class AgentSession(Base):
 class AgentRun(Base):
     """Agent 单次执行 Run 状态机表，支持交互/后台优先级排队与执行跟踪。"""
     __tablename__ = "agent_run"
-    __table_args__ = {"schema": "agent"}
+    __table_args__ = (
+        Index("ix_agent_run_queue", "status", "priority", "id"),
+        {"schema": "agent"},
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("agent.agent_session.id", ondelete="SET NULL"), nullable=True)
