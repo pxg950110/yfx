@@ -1,8 +1,10 @@
 """OpenAI 兼容协议网关与 Anthropic 协议双向适配模块。"""
 
+from functools import partial
 import os
 from typing import Any
-from fastapi import APIRouter, Depends, Request
+import anyio
+from fastapi import APIRouter, Depends, HTTPException, Request
 import httpx
 
 gateway_router = APIRouter(prefix="/gateway", tags=["gateway"])
@@ -24,14 +26,14 @@ def get_gateway_target_url() -> str:
 
 
 def get_gateway_api_key(request: Request) -> str:
-    """从环境变量或请求头中提取认证密钥。"""
+    """从环境变量或请求头中提取认证密钥，支持不区分大小写的 Bearer 提取。"""
     env_key = os.environ.get("OPENAI_API_KEY") or os.environ.get("GATEWAY_API_KEY")
     if env_key:
         return env_key
     auth_header = request.headers.get("x-api-key") or request.headers.get("authorization")
     if auth_header:
-        if auth_header.startswith("Bearer "):
-            return auth_header[7:]
+        if auth_header[:7].lower() == "bearer ":
+            return auth_header[7:].strip()
         return auth_header
     return "dummy-key"
 
@@ -79,7 +81,7 @@ def translate_anthropic_to_openai_request(
         "model": model_name,
         "messages": messages,
         "max_tokens": payload.get("max_tokens", 4096),
-        "stream": payload.get("stream", False),
+        "stream": False,
     }
     if "temperature" in payload:
         result["temperature"] = payload["temperature"]
@@ -114,7 +116,7 @@ def translate_openai_to_anthropic_response(
         "type": "message",
         "role": "assistant",
         "model": original_model,
-        "content": [{"type": "text", "text": msg.get("content", "")}],
+        "content": [{"type": "text", "text": msg.get("content") or ""}],
         "stop_reason": finish_map.get(raw_finish, "end_turn"),
         "usage": {
             "input_tokens": usage.get("prompt_tokens", 0),
@@ -170,8 +172,21 @@ async def gateway_messages(
 ) -> dict[str, Any]:
     """处理 Claude Code CLI 或 Anthropic 客户端的 /v1/messages 请求并中继转发。"""
     payload = await request.json()
-    return forward_to_openai_compatible(
-        target_base_url=target_base_url,
-        api_key=api_key,
-        anthropic_payload=payload,
-    )
+    if payload.get("stream") is True:
+        raise HTTPException(
+            status_code=400,
+            detail="Streaming is not currently supported by gateway",
+        )
+    try:
+        func = partial(
+            forward_to_openai_compatible,
+            target_base_url=target_base_url,
+            api_key=api_key,
+            anthropic_payload=payload,
+        )
+        return await anyio.to_thread.run_sync(func)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=exc.response.status_code,
+            detail=exc.response.text,
+        ) from exc

@@ -2,11 +2,13 @@
 
 from unittest.mock import MagicMock, patch
 from fastapi.testclient import TestClient
+import httpx
 
 from app.gateway.adapter import (
     DEFAULT_MODEL_MAP,
     forward_to_openai_compatible,
     gateway_router,
+    get_gateway_api_key,
     translate_anthropic_to_openai_request,
     translate_openai_to_anthropic_response,
 )
@@ -130,6 +132,47 @@ def test_openai_protocol_gateway_translation():
     assert ant_resp["usage"]["output_tokens"] == 5
 
 
+def test_translate_openai_to_anthropic_response_handles_null_content():
+    """验证当 OpenAI choices[0].message.content 为 null 时，转换后 text 兜底为空字符串而非 None。"""
+    oai_resp = {
+        "id": "chatcmpl-null",
+        "choices": [{"message": {"role": "assistant", "content": None}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 5, "completion_tokens": 0},
+    }
+    ant_resp = translate_openai_to_anthropic_response(oai_resp, original_model="claude-sonnet-5-5")
+    assert ant_resp["content"][0]["text"] == ""
+    assert ant_resp["content"][0]["type"] == "text"
+
+
+def test_force_stream_false_and_stream_rejection_in_gateway():
+    """验证 translate_anthropic_to_openai_request 强制 stream=False，且网关拦截 stream=True 请求。"""
+    req = {
+        "model": "claude-sonnet-5-5",
+        "messages": [{"role": "user", "content": "流式测试"}],
+        "stream": True,
+    }
+    oai_req = translate_anthropic_to_openai_request(req)
+    assert oai_req["stream"] is False
+
+    client = TestClient(app)
+    resp = client.post("/gateway/v1/messages", json=req, headers={"x-api-key": "test"})
+    assert resp.status_code == 400
+    assert "Streaming is not currently supported" in resp.json()["detail"]
+
+
+def test_case_insensitive_bearer_token_extraction():
+    """验证 Authorization 头部大小写 Bearer 均能正确提取 API Key。"""
+    mock_request_lower = MagicMock()
+    mock_request_lower.headers = {"authorization": "bearer secret-token-lower"}
+    with patch.dict("os.environ", {}, clear=True):
+        assert get_gateway_api_key(mock_request_lower) == "secret-token-lower"
+
+    mock_request_upper = MagicMock()
+    mock_request_upper.headers = {"authorization": "BEARER secret-token-upper"}
+    with patch.dict("os.environ", {}, clear=True):
+        assert get_gateway_api_key(mock_request_upper) == "secret-token-upper"
+
+
 def test_forward_to_openai_compatible_with_client():
     """测试通过指定 httpx.Client 转发至 OpenAI 兼容接口。"""
     mock_client = MagicMock()
@@ -186,3 +229,27 @@ def test_gateway_v1_messages_endpoint():
         data = response.json()
         assert data["type"] == "message"
         assert data["content"][0]["text"] == "网关中继成功"
+
+
+def test_gateway_v1_messages_upstream_http_status_error_propagation():
+    """测试当上游 OpenAI 服务返回 HTTP 状态异常时，网关正确捕获并透传状态码与错误信息。"""
+    client = TestClient(app)
+
+    with patch("httpx.Client") as mock_client_cls:
+        instance = MagicMock()
+        mock_client_cls.return_value.__enter__.return_value = instance
+
+        err_response = httpx.Response(
+            status_code=502,
+            content=b"Bad Gateway: upstream LLM timed out",
+            request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"),
+        )
+        instance.post.return_value = err_response
+
+        payload = {
+            "model": "claude-opus-5-5",
+            "messages": [{"role": "user", "content": "Test upstream failure"}],
+        }
+        response = client.post("/gateway/v1/messages", json=payload, headers={"x-api-key": "test-key"})
+        assert response.status_code == 502
+        assert "Bad Gateway: upstream LLM timed out" in response.json()["detail"]
