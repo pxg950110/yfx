@@ -9,6 +9,7 @@ from app.config import settings
 from app.db import _default_engine, init_sqlite_schema
 from app.gateway.adapter import gateway_router
 from app.knowledge.router import router as knowledge_router
+from app.runtime.router import agent_router
 
 
 @asynccontextmanager
@@ -27,6 +28,7 @@ app = FastAPI(
 
 app.include_router(knowledge_router)
 app.include_router(gateway_router)
+app.include_router(agent_router)
 
 
 @app.get("/api/ai/v1/health")

@@ -2,6 +2,7 @@
 
 from app.runtime.models import AgentRun, AgentRunEvent, AgentSession
 from app.runtime.queue import RunQueueService
+from app.runtime.router import agent_router
 from app.runtime.worker import (
     ClaudeStreamExecutor,
     RuntimeWorker,
@@ -18,4 +19,5 @@ __all__ = [
     "SubprocessClaudeExecutor",
     "RuntimeWorker",
     "parse_stream_json_line",
+    "agent_router",
 ]
