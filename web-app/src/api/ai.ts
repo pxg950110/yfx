@@ -281,26 +281,33 @@ export const aiApi = {
     });
 
     if (!response.ok) {
-      let errorDetail = response.statusText || `HTTP ${response.status}`;
+      let rawText = "";
       let errorData: any = null;
       try {
-        if (typeof response.json === "function") {
+        if (typeof response.text === "function") {
+          rawText = await response.text();
+        } else if (typeof response.json === "function") {
           errorData = await response.json();
-          if (typeof errorData === "string") {
-            errorDetail = errorData;
-          } else if (errorData && typeof errorData === "object") {
-            errorDetail =
-              errorData.detail ||
-              errorData.error ||
-              errorData.message ||
-              JSON.stringify(errorData);
-          }
-        } else if (typeof response.text === "function") {
-          const text = await response.text();
-          if (text) errorDetail = text;
         }
       } catch {
-        // 保持默认
+        rawText = "";
+      }
+      let errorDetail = rawText || response.statusText || `HTTP ${response.status}`;
+      if (rawText) {
+        try {
+          errorData = JSON.parse(rawText);
+        } catch {
+          // 非 JSON 格式，保留原始文本作为 errorDetail
+        }
+      }
+      if (typeof errorData === "string") {
+        errorDetail = errorData;
+      } else if (errorData && typeof errorData === "object") {
+        errorDetail =
+          errorData.detail ||
+          errorData.error ||
+          errorData.message ||
+          JSON.stringify(errorData);
       }
       throw new ApiError(response.status, response.statusText || "", errorDetail, errorData);
     }

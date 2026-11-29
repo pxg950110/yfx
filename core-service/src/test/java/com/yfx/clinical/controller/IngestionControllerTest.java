@@ -181,4 +181,23 @@ class IngestionControllerTest {
                 .andExpect(jsonPath("$[0].severity", is("CRITICAL")))
                 .andExpect(jsonPath("$[0].status", is("PENDING")));
     }
+
+    @Test
+    @DisplayName("GET /api/clinical/v1/metrics/patient/{patientId} 查询患者指标记录列表")
+    void listPatientMetricsSuccessfully() throws Exception {
+        PatientProfile patient = enrollmentService.createPatient(
+                "P-CTRL-906", "周指标", "M", LocalDate.of(1975, 8, 8), "139****9006", "{}");
+        enrollmentService.enrollDirect(patient.getId(), "T2DM", "DOC-1", "{}");
+
+        ingestionService.commitEnrichedMetric(
+                patient.getId(), "T2DM", null, "CLINICAL_UI", "fasting_glucose", "mmol/L",
+                6.5, LocalDateTime.now(), "MANUAL", "DOCTOR", "{}");
+
+        mockMvc.perform(get("/api/clinical/v1/metrics/patient/{patientId}", patient.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].patientId", is(patient.getId().intValue())))
+                .andExpect(jsonPath("$[0].metricCode", is("fasting_glucose")))
+                .andExpect(jsonPath("$[0].valueNum", is(6.5)));
+    }
 }

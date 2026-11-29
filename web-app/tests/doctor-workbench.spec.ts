@@ -17,6 +17,9 @@ describe("Doctor Workbench Suite", () => {
     setActivePinia(createPinia());
     useAuthStore().loginAsDoctor("DOC-1", "李医生");
     vi.restoreAllMocks();
+    vi.spyOn(clinicalApi, "listPatientMetrics").mockResolvedValue([]);
+    vi.spyOn(clinicalApi, "listPatientEnrollments").mockResolvedValue([]);
+    vi.spyOn(clinicalApi, "listDiseases").mockResolvedValue([]);
   });
 
   describe("DoctorQueueView", () => {
@@ -245,6 +248,98 @@ describe("Doctor Workbench Suite", () => {
       expect(wrapper.text()).toContain("未找到对应患者档案");
       expect(wrapper.text()).not.toContain("王建国");
       expect(wrapper.text()).not.toContain("P001");
+    });
+
+    it("hydrates real persisted metrics and dynamically routes blood pressure metrics to HTN on recordDirectMetric", async () => {
+      vi.spyOn(clinicalApi, "listPatients").mockResolvedValue([
+        {
+          id: 1,
+          patientNo: "P001",
+          patientPseudoId: "PSEUDO-1",
+          name: "王建国",
+          gender: "M",
+          birthDate: "1958-05-12",
+          phoneMasked: "139****1234",
+          baselineJson: "{}",
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+      ]);
+      vi.spyOn(clinicalApi, "listInterventions").mockResolvedValue([]);
+      const metricsSpy = vi.spyOn(clinicalApi, "listPatientMetrics").mockResolvedValue([
+        {
+          id: 501,
+          patientId: 1,
+          diseaseId: 2,
+          rawEventId: null,
+          metricCode: "sbp",
+          valueNum: 138,
+          unit: "mmHg",
+          contextTagsJson: "{}",
+          measuredAt: "2026-01-05 09:00",
+          source: "MANUAL",
+          processedBy: "DOCTOR",
+          dedupKey: "D-501",
+          createdAt: "2026-01-05T09:00:00Z",
+        },
+      ]);
+      const enrollmentsSpy = vi.spyOn(clinicalApi, "listPatientEnrollments").mockResolvedValue([
+        {
+          id: 10,
+          patientId: 1,
+          diseaseId: 2,
+          doctorId: "DOC-1",
+          customTargetsJson: "{}",
+          screeningStatus: "ACTIVE",
+          screeningReason: "HTN diagnosis",
+          enrolledAt: "2026-01-01T00:00:00Z",
+        },
+      ]);
+      const directSpy = vi.spyOn(clinicalApi, "recordDirectMetric").mockResolvedValue({
+        id: 502,
+        patientId: 1,
+        diseaseId: 2,
+        rawEventId: null,
+        metricCode: "sbp",
+        valueNum: 140,
+        unit: "mmHg",
+        contextTagsJson: "{}",
+        measuredAt: "2026-01-06 09:00",
+        source: "MANUAL",
+        processedBy: "DOCTOR",
+        dedupKey: "D-502",
+        createdAt: "2026-01-06T09:00:00Z",
+      });
+
+      const router = createAppRouter(createMemoryHistory());
+      await router.push("/doctor/patients/1");
+      await router.isReady();
+
+      const wrapper = mount(Patient360View, {
+        global: {
+          plugins: [router],
+          stubs: {
+            CopilotDrawer: true,
+          },
+        },
+      });
+      await flushPromises();
+
+      expect(metricsSpy).toHaveBeenCalledWith(1);
+      expect(enrollmentsSpy).toHaveBeenCalledWith(1);
+
+      // Record a new blood pressure metric (sbp)
+      (wrapper.vm as any).newMetricCode = "sbp";
+      (wrapper.vm as any).newMetricUnit = "mmHg";
+      (wrapper.vm as any).newMetricValue = 140;
+      await (wrapper.vm as any).handleAddMetric();
+      await flushPromises();
+
+      expect(directSpy).toHaveBeenCalledWith(expect.objectContaining({
+        patientId: 1,
+        diseaseCode: "HTN",
+        metricCode: "sbp",
+        value: 140,
+      }));
     });
   });
 

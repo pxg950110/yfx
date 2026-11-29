@@ -116,4 +116,18 @@ public class PatientController {
         PatientEnrollment enrollment = enrollmentService.confirmEnrollment(enrollmentId, customTargetsJson);
         return PatientEnrollmentResponse.from(enrollment);
     }
+
+    /**
+     * 获取指定患者的所有专病入组记录。
+     *
+     * @param patientId 患者 ID
+     * @return 该患者专病入组响应列表
+     */
+    @GetMapping("/{patientId}/enrollments")
+    public List<PatientEnrollmentResponse> listPatientEnrollments(@PathVariable Long patientId) {
+        return enrollmentService.listPatientEnrollments(patientId)
+                .stream()
+                .map(PatientEnrollmentResponse::from)
+                .toList();
+    }
 }

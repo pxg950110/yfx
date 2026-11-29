@@ -335,35 +335,39 @@ onMounted(() => {
         </div>
 
         <div v-else class="table-container">
-          <table class="patient-table">
-            <thead>
-              <tr>
-                <th>病历号</th>
-                <th>姓名</th>
-                <th>性别</th>
-                <th>出生日期</th>
-                <th>联系电话</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="p in patients" :key="p.id">
-                <td class="patient-no">{{ p.patientNo }}</td>
-                <td class="patient-name">{{ p.name }}</td>
-                <td>{{ p.gender === "M" ? "男" : p.gender === "F" ? "女" : p.gender }}</td>
-                <td>{{ p.birthDate }}</td>
-                <td class="phone-masked">{{ p.phoneMasked }}</td>
-                <td>
-                  <router-link
-                    :to="`/doctor/patients/${p.id}`"
-                    class="btn-view-360"
-                  >
-                    360 全景视图
-                  </router-link>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <el-table :data="patients" class="patient-table" stripe style="width: 100%">
+            <el-table-column prop="patientNo" label="病历号" width="140">
+              <template #default="{ row }">
+                <span class="patient-no">{{ row.patientNo }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="name" label="姓名" width="120">
+              <template #default="{ row }">
+                <span class="patient-name">{{ row.name }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="性别" width="80">
+              <template #default="{ row }">
+                <span>{{ row.gender === "M" ? "男" : row.gender === "F" ? "女" : row.gender }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column prop="birthDate" label="出生日期" width="140" />
+            <el-table-column prop="phoneMasked" label="联系电话" width="150">
+              <template #default="{ row }">
+                <span class="phone-masked">{{ row.phoneMasked }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" min-width="140">
+              <template #default="{ row }">
+                <router-link
+                  :to="`/doctor/patients/${row.id}`"
+                  class="btn-view-360"
+                >
+                  360 全景视图
+                </router-link>
+              </template>
+            </el-table-column>
+          </el-table>
         </div>
       </el-card>
     </div>

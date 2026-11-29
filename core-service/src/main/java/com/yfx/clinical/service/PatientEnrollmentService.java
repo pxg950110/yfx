@@ -68,4 +68,12 @@ public interface PatientEnrollmentService {
      * @return 已更新的专病入组实体
      */
     PatientEnrollment confirmEnrollment(Long enrollmentId, String customTargetsJson);
+
+    /**
+     * 获取指定患者的所有专病入组记录。
+     *
+     * @param patientId 患者 ID
+     * @return 患者专病入组实体列表
+     */
+    List<PatientEnrollment> listPatientEnrollments(Long patientId);
 }

@@ -101,4 +101,12 @@ public interface MetricIngestionService {
      * @return 待处理预警事件列表
      */
     List<AlertEvent> listPendingAlerts();
+
+    /**
+     * 获取指定患者的所有标准指标记录，按测量时间降序排列。
+     *
+     * @param patientId 患者 ID
+     * @return 匹配的标准指标记录列表
+     */
+    List<MetricRecord> listPatientMetrics(Long patientId);
 }

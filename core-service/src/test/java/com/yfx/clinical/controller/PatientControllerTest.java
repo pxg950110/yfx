@@ -167,4 +167,19 @@ class PatientControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.error", startsWith("Enrollment not found")));
     }
+
+    @Test
+    @DisplayName("GET /api/clinical/v1/patients/{patientId}/enrollments 查询患者专病入组记录列表")
+    void listPatientEnrollmentsSuccessfully() throws Exception {
+        PatientProfile patient = enrollmentService.createPatient(
+                "P-CTRL-005", "吴入组", "F", LocalDate.of(1982, 3, 15), "135****6789", "{}");
+        enrollmentService.enrollDirect(patient.getId(), "T2DM", "DOC-99", "{\"hba1c\":6.5}");
+
+        mockMvc.perform(get("/api/clinical/v1/patients/{patientId}/enrollments", patient.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].patientId", is(patient.getId().intValue())))
+                .andExpect(jsonPath("$[0].doctorId", is("DOC-99")))
+                .andExpect(jsonPath("$[0].screeningStatus", is("ACTIVE")));
+    }
 }

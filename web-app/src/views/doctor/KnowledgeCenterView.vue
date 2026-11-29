@@ -27,7 +27,7 @@ const uploadForm = ref({
   title: "",
   disease_code: "T2DM",
   authority_tier: 2,
-  audience_scope: "DOCTOR",
+  audience_scope: "DOCTOR_ONLY",
 });
 const selectedFile = ref<File | null>(null);
 const uploading = ref(false);
@@ -38,7 +38,7 @@ const urlImportForm = ref<UrlImportRequest>({
   url: "",
   disease_code: "T2DM",
   authority_tier: 2,
-  audience_scope: "DOCTOR",
+  audience_scope: "DOCTOR_ONLY",
 });
 const importingUrl = ref(false);
 
@@ -379,9 +379,9 @@ onMounted(() => {
               </el-form-item>
               <el-form-item label="受众范围">
                 <el-select v-model="uploadForm.audience_scope" style="width: 100%">
-                  <el-option value="ALL" label="全部用户 (ALL)" />
-                  <el-option value="DOCTOR" label="仅临床医护 (DOCTOR)" />
-                  <el-option value="PATIENT" label="仅随访患者 (PATIENT)" />
+                  <el-option value="DOCTOR_ONLY" label="仅临床医护 (DOCTOR_ONLY)" />
+                  <el-option value="PATIENT_FRIENDLY" label="患者友好科普 (PATIENT_FRIENDLY)" />
+                  <el-option value="BOTH" label="医患通用 (BOTH)" />
                 </el-select>
               </el-form-item>
               <el-form-item label="选择文件">
@@ -434,8 +434,9 @@ onMounted(() => {
               </el-form-item>
               <el-form-item label="受众范围">
                 <el-select v-model="urlImportForm.audience_scope" style="width: 100%">
-                  <el-option value="ALL" label="全部用户 (ALL)" />
-                  <el-option value="DOCTOR" label="仅临床医护 (DOCTOR)" />
+                  <el-option value="DOCTOR_ONLY" label="仅临床医护 (DOCTOR_ONLY)" />
+                  <el-option value="PATIENT_FRIENDLY" label="患者友好科普 (PATIENT_FRIENDLY)" />
+                  <el-option value="BOTH" label="医患通用 (BOTH)" />
                 </el-select>
               </el-form-item>
               <el-form-item>

@@ -389,15 +389,16 @@ async function handleInspectChunk(chunkId: number) {
 
       <footer class="drawer-footer">
         <div class="input-row">
-          <textarea
+          <el-input
             v-model="query"
+            type="textarea"
             data-testid="copilot-input"
             class="copilot-textarea"
-            rows="2"
+            :rows="2"
             placeholder="输入临床问题或指令 (Shift+Enter 换行，Enter 发送)..."
             :disabled="isStreaming"
             @keydown.enter.exact.prevent="handleSend"
-          ></textarea>
+          />
           <el-button
             type="primary"
             data-testid="copilot-send-btn"

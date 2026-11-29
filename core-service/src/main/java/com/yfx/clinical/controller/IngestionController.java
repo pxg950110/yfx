@@ -135,4 +135,18 @@ public class IngestionController {
                 .map(AlertEventResponse::from)
                 .toList();
     }
+
+    /**
+     * 查询指定患者的所有标准临床指标记录，按测量时间降序排列。
+     *
+     * @param patientId 患者 ID
+     * @return 匹配的标准指标记录响应 DTO 列表
+     */
+    @GetMapping({"/metrics/patient/{patientId}", "/patients/{patientId}/metrics"})
+    public List<MetricRecordResponse> listPatientMetrics(@PathVariable Long patientId) {
+        return ingestionService.listPatientMetrics(patientId)
+                .stream()
+                .map(MetricRecordResponse::from)
+                .toList();
+    }
 }

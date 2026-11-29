@@ -13,6 +13,9 @@ import {
 import {
   clinicalApi,
   type InterventionDraftResponse,
+  type MetricRecordResponse,
+  type PatientEnrollmentResponse,
+  type DiseaseTemplateResponse,
 } from "@/api/clinical";
 import { useAuthStore } from "@/stores/auth";
 
@@ -86,9 +89,35 @@ const recentMetrics = ref<RecentMetricItem[]>([
   },
 ]);
 
+const enrollments = ref<PatientEnrollmentResponse[]>([]);
+const diseases = ref<DiseaseTemplateResponse[]>([]);
+
 onMounted(() => {
-  loadApprovedInterventions();
+  loadPatientData();
 });
+
+function resolveDiseaseCode(metricCode: string): string {
+  const code = (metricCode || "").toLowerCase();
+  if (code === "sbp" || code === "dbp" || code === "heart_rate") {
+    return "HTN";
+  }
+  if (code.includes("glucose") || code === "fbg" || code === "pbg" || code === "hba1c") {
+    return "T2DM";
+  }
+  if (enrollments.value.length > 0) {
+    const active = enrollments.value.find((e) => e.screeningStatus === "ACTIVE") || enrollments.value[0];
+    const d = diseases.value.find((dis) => dis.id === active.diseaseId);
+    if (d) return d.code;
+  }
+  return currentMetricOption.value.diseaseCode || "T2DM";
+}
+
+async function loadPatientData() {
+  await Promise.all([
+    loadApprovedInterventions(),
+    loadMetricsAndEnrollments(),
+  ]);
+}
 
 async function loadApprovedInterventions() {
   loadingInterventions.value = true;
@@ -104,6 +133,34 @@ async function loadApprovedInterventions() {
     ElMessage.error("加载医生干预方案失败: " + (err.message || "未知错误"));
   } finally {
     loadingInterventions.value = false;
+  }
+}
+
+async function loadMetricsAndEnrollments() {
+  try {
+    const [metricList, enrollmentList, diseaseList] = await Promise.all([
+      clinicalApi.listPatientMetrics(patientId.value).catch(() => [] as MetricRecordResponse[]),
+      clinicalApi.listPatientEnrollments(patientId.value).catch(() => [] as PatientEnrollmentResponse[]),
+      clinicalApi.listDiseases().catch(() => [] as DiseaseTemplateResponse[]),
+    ]);
+
+    enrollments.value = enrollmentList || [];
+    diseases.value = diseaseList || [];
+
+    if (metricList && metricList.length > 0) {
+      recentMetrics.value = metricList.slice(0, 10).map((m) => {
+        const opt = metricOptions.find((o) => o.code === m.metricCode);
+        return {
+          id: m.id,
+          metricLabel: opt ? opt.label : m.metricCode,
+          value: m.valueNum,
+          unit: m.unit,
+          measuredAt: m.measuredAt ? String(m.measuredAt).replace("T", " ").slice(0, 16) : "刚刚",
+        };
+      });
+    }
+  } catch {
+    // 保持降级 mock 数据
   }
 }
 
@@ -148,9 +205,10 @@ async function handleQuickMetricSubmit() {
   try {
     const option = currentMetricOption.value;
     const nowIso = new Date().toISOString();
+    const resolvedDisease = resolveDiseaseCode(option.code);
     await clinicalApi.recordDirectMetric({
       patientId: patientId.value,
-      diseaseCode: option.diseaseCode,
+      diseaseCode: resolvedDisease,
       metricCode: option.code,
       value: val,
       unit: option.unit,
@@ -278,6 +336,7 @@ function navigateToChat() {
           <el-form-item label="指标" class="form-item-select">
             <el-select
               v-model="quickMetricCode"
+              data-testid="quick-metric-select"
               placeholder="选择指标"
               class="metric-select"
             >

@@ -180,6 +180,12 @@ describe("Typed API clients & SSE parser", () => {
     await clinicalApi.exportResearchMatrix(100, "DOC01");
     expect(fetchMock.mock.calls[15][0]).toBe("/api/clinical/v1/research/projects/100/export?actorId=DOC01");
 
+    await clinicalApi.listPatientMetrics(1);
+    expect(fetchMock.mock.calls[16][0]).toBe("/api/clinical/v1/metrics/patient/1");
+
+    await clinicalApi.listPatientEnrollments(1);
+    expect(fetchMock.mock.calls[17][0]).toBe("/api/clinical/v1/patients/1/enrollments");
+
     vi.unstubAllGlobals();
   });
 
@@ -274,6 +280,34 @@ describe("Typed API clients & SSE parser", () => {
       status: 502,
       message: "Proxy error occurred",
     });
+    vi.unstubAllGlobals();
+  });
+
+  it("handles HTML 502 error responses safely where response.json throws SyntaxError and text is read once", async () => {
+    let textReadCount = 0;
+    let jsonReadCount = 0;
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 502,
+      statusText: "Bad Gateway",
+      text: async () => {
+        textReadCount++;
+        return "<html><body>502 Bad Gateway from Nginx</body></html>";
+      },
+      json: async () => {
+        jsonReadCount++;
+        throw new SyntaxError("Unexpected token < in JSON at position 0");
+      },
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(http.get("/api/bad-gateway")).rejects.toThrow(ApiError);
+    await expect(http.get("/api/bad-gateway")).rejects.toMatchObject({
+      status: 502,
+      message: "<html><body>502 Bad Gateway from Nginx</body></html>",
+    });
+    expect(textReadCount).toBe(2); // once per attempt in the two expect calls
+    expect(jsonReadCount).toBe(0); // must not attempt response.json() and consume stream
     vi.unstubAllGlobals();
   });
 
