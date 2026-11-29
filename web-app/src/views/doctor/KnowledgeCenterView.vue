@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
-import { ElMessage } from "element-plus";
+import { ElMessage, type UploadInstance, type UploadFile } from "element-plus";
 import { Refresh, Upload, Link, Connection, DocumentChecked, Warning } from "@element-plus/icons-vue";
 import {
   aiApi,
@@ -31,6 +31,7 @@ const uploadForm = ref({
 });
 const selectedFile = ref<File | null>(null);
 const uploading = ref(false);
+const uploadRef = ref<UploadInstance>();
 
 // 4. URL Import Form
 const urlImportForm = ref<UrlImportRequest>({
@@ -104,10 +105,9 @@ async function handleResolveConflict(
   }
 }
 
-function handleFileChange(event: Event) {
-  const target = event.target as HTMLInputElement;
-  if (target.files && target.files.length > 0) {
-    selectedFile.value = target.files[0];
+function handleFileChange(uploadFile: UploadFile) {
+  if (uploadFile.raw) {
+    selectedFile.value = uploadFile.raw;
   }
 }
 
@@ -129,6 +129,7 @@ async function handleUploadKnowledge() {
     ElMessage.success(`指南上传成功: ${res.title} (ID: ${res.id})`);
     uploadForm.value.title = "";
     selectedFile.value = null;
+    uploadRef.value?.clearFiles();
     await loadData();
   } catch (err: any) {
     ElMessage.error("指南上传失败: " + (err.message || "未知错误"));
@@ -384,12 +385,17 @@ onMounted(() => {
                 </el-select>
               </el-form-item>
               <el-form-item label="选择文件">
-                <input
-                  type="file"
+                <el-upload
+                  ref="uploadRef"
+                  :auto-upload="false"
+                  :limit="1"
                   accept=".pdf,.doc,.docx,.txt,.md"
-                  class="native-file-input"
-                  @change="handleFileChange"
-                />
+                  :on-change="handleFileChange"
+                >
+                  <template #trigger>
+                    <el-button type="primary" :icon="Upload">选取本地文献文件</el-button>
+                  </template>
+                </el-upload>
               </el-form-item>
               <el-form-item>
                 <el-button

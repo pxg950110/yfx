@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from "vue";
 import { ElMessage } from "element-plus";
-import { Refresh, Plus, Setting, Aim, Odometer } from "@element-plus/icons-vue";
+import { Refresh, Plus, Setting } from "@element-plus/icons-vue";
 import {
   clinicalApi,
   type DiseaseTemplateResponse,
@@ -32,14 +32,20 @@ const createForm = ref<CreateDiseaseRequest>({
 });
 const creating = ref(false);
 
-async function loadDiseases() {
+async function loadDiseases(preferredCode?: string) {
   loading.value = true;
   errorMessage.value = "";
   try {
     const list = await clinicalApi.listDiseases();
     diseases.value = list || [];
     if (diseases.value.length > 0) {
-      await handleSelectDisease(diseases.value[0]);
+      const target = preferredCode
+        ? diseases.value.find((d) => d.code === preferredCode) || diseases.value[0]
+        : diseases.value[0];
+      await handleSelectDisease(target);
+    } else {
+      selectedDisease.value = null;
+      metricDefinitions.value = [];
     }
   } catch (err: any) {
     errorMessage.value = err.message || "加载病种配置列表失败";
@@ -94,8 +100,7 @@ async function handleCreateDisease() {
       status: "ACTIVE",
     };
     showCreateForm.value = false;
-    await loadDiseases();
-    await handleSelectDisease(res);
+    await loadDiseases(res.code);
   } catch (err: any) {
     ElMessage.error("创建病种模板失败: " + (err.message || "未知错误"));
   } finally {
@@ -130,7 +135,7 @@ onMounted(() => {
           type="default"
           :icon="Refresh"
           :loading="loading"
-          @click="loadDiseases"
+          @click="loadDiseases()"
         >
           刷新
         </el-button>
@@ -154,52 +159,43 @@ onMounted(() => {
         </div>
       </template>
 
-      <div class="create-form-grid">
-        <div class="form-group">
-          <label>病种编码 (code) *</label>
-          <input
+      <el-form :model="createForm" label-width="140px" class="create-disease-form">
+        <el-form-item label="病种编码 (code) *" required>
+          <el-input
             v-model="createForm.code"
             data-testid="disease-code-input"
-            class="form-input"
             placeholder="如 HTN / CAD / CKD"
           />
-        </div>
-        <div class="form-group">
-          <label>专病名称 (name) *</label>
-          <input
+        </el-form-item>
+        <el-form-item label="专病名称 (name) *" required>
+          <el-input
             v-model="createForm.name"
             data-testid="disease-name-input"
-            class="form-input"
             placeholder="如 原发性高血压"
           />
-        </div>
-        <div class="form-group">
-          <label>AI 技能标识 (skillKey) *</label>
-          <input
+        </el-form-item>
+        <el-form-item label="AI 技能 (skillKey) *" required>
+          <el-input
             v-model="createForm.skillKey"
             data-testid="disease-skill-input"
-            class="form-input"
             placeholder="如 hypertension-expert"
           />
-        </div>
-        <div class="form-group">
-          <label>版本号 (version)</label>
-          <input
+        </el-form-item>
+        <el-form-item label="版本号 (version)">
+          <el-input
             v-model="createForm.version"
-            class="form-input"
             placeholder="1.0"
           />
-        </div>
-        <div class="form-group full-width">
-          <label>初筛规则 JSON (screeningRulesJson)</label>
-          <textarea
+        </el-form-item>
+        <el-form-item label="初筛规则 (JSON)">
+          <el-input
             v-model="createForm.screeningRulesJson"
-            rows="2"
-            class="form-textarea"
+            type="textarea"
+            :rows="2"
             placeholder="{}"
-          ></textarea>
-        </div>
-        <div class="form-actions full-width">
+          />
+        </el-form-item>
+        <el-form-item>
           <el-button
             type="primary"
             data-testid="create-disease-btn"
@@ -209,8 +205,8 @@ onMounted(() => {
             确认创建专病模板
           </el-button>
           <el-button @click="showCreateForm = false">取消</el-button>
-        </div>
-      </div>
+        </el-form-item>
+      </el-form>
     </el-card>
 
     <div class="layout-grid">
@@ -287,45 +283,47 @@ onMounted(() => {
           </div>
 
           <div v-else class="table-container">
-            <table class="metrics-table">
-              <thead>
-                <tr>
-                  <th>指标名称</th>
-                  <th>代码</th>
-                  <th>单位</th>
-                  <th>正常参考范围</th>
-                  <th>预警区间 (WARN)</th>
-                  <th>危急值阈值 (CRITICAL)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="m in metricDefinitions" :key="m.id">
-                  <td class="metric-name-cell">
-                    <span class="metric-name">{{ m.name }}</span>
-                  </td>
-                  <td class="metric-code-cell">{{ m.code }}</td>
-                  <td class="unit-cell">{{ m.unit }}</td>
-                  <td>
-                    <span v-if="m.normalMin !== null && m.normalMax !== null" class="range-tag normal-range">
-                      {{ m.normalMin }} ~ {{ m.normalMax }}
-                    </span>
-                    <span v-else class="text-muted">-</span>
-                  </td>
-                  <td>
-                    <span v-if="m.warnLow !== null || m.warnHigh !== null" class="range-tag warn-range">
-                      {{ m.warnLow ?? "min" }} ~ {{ m.warnHigh ?? "max" }}
-                    </span>
-                    <span v-else class="text-muted">-</span>
-                  </td>
-                  <td>
-                    <span v-if="m.criticalLow !== null || m.criticalHigh !== null" class="range-tag critical-range">
-                      &lt; {{ m.criticalLow ?? "-" }} 或 &gt; {{ m.criticalHigh ?? "-" }}
-                    </span>
-                    <span v-else class="text-muted">-</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+            <el-table :data="metricDefinitions" stripe style="width: 100%">
+              <el-table-column prop="name" label="指标名称" min-width="120">
+                <template #default="{ row }">
+                  <span class="metric-name">{{ row.name }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="code" label="代码" width="100">
+                <template #default="{ row }">
+                  <span class="metric-code-cell">{{ row.code }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="unit" label="单位" width="90">
+                <template #default="{ row }">
+                  <span class="unit-cell">{{ row.unit }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="正常参考范围" min-width="140">
+                <template #default="{ row }">
+                  <span v-if="row.normalMin !== null && row.normalMax !== null" class="range-tag normal-range">
+                    {{ row.normalMin }} ~ {{ row.normalMax }}
+                  </span>
+                  <span v-else class="text-muted">-</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="预警区间 (WARN)" min-width="140">
+                <template #default="{ row }">
+                  <span v-if="row.warnLow !== null || row.warnHigh !== null" class="range-tag warn-range">
+                    {{ row.warnLow ?? "min" }} ~ {{ row.warnHigh ?? "max" }}
+                  </span>
+                  <span v-else class="text-muted">-</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="危急值阈值 (CRITICAL)" min-width="180">
+                <template #default="{ row }">
+                  <span v-if="row.criticalLow !== null || row.criticalHigh !== null" class="range-tag critical-range">
+                    &lt; {{ row.criticalLow ?? "-" }} 或 &gt; {{ row.criticalHigh ?? "-" }}
+                  </span>
+                  <span v-else class="text-muted">-</span>
+                </template>
+              </el-table-column>
+            </el-table>
           </div>
         </div>
       </el-card>
@@ -368,52 +366,8 @@ onMounted(() => {
   background: #fdfdfd;
 }
 
-.create-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 16px;
-}
-
-.form-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.form-group label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.form-input {
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font-size: 13px;
-  outline: none;
-}
-
-.form-input:focus {
-  border-color: var(--primary);
-}
-
-.form-textarea {
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  font-size: 13px;
-  font-family: monospace;
-  outline: none;
-}
-
-.form-textarea:focus {
-  border-color: var(--primary);
-}
-
-.full-width {
-  grid-column: 1 / -1;
+.create-disease-form {
+  max-width: 680px;
 }
 
 .layout-grid {
@@ -552,26 +506,6 @@ onMounted(() => {
 
 .table-container {
   overflow-x: auto;
-}
-
-.metrics-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  text-align: left;
-}
-
-.metrics-table th {
-  background: var(--bg);
-  padding: 10px 12px;
-  color: var(--text-muted);
-  font-weight: 600;
-  border-bottom: 1px solid var(--border);
-}
-
-.metrics-table td {
-  padding: 12px;
-  border-bottom: 1px solid var(--border);
 }
 
 .metric-name {

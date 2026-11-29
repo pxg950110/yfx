@@ -47,6 +47,41 @@ export function exportDeidentifiedCsv(
     URL.revokeObjectURL(link.href);
   }
 }
+
+export interface CohortCriteria {
+  minAge?: number;
+  maxAge?: number;
+  metricCode?: string;
+  minMetricValue?: number;
+  maxMetricValue?: number;
+  [key: string]: any;
+}
+
+export interface MetricSummaryStat {
+  mean: number;
+  std: number;
+}
+
+export interface Table1Result {
+  n: number;
+  metrics: Record<string, MetricSummaryStat>;
+}
+
+export interface WelchTTestResult {
+  t_stat: number;
+  p_value: number;
+}
+
+export interface KmSurvivalResult {
+  log_rank_p: number;
+}
+
+export interface ResearchStatsResponse {
+  table1?: Table1Result;
+  welch_t_test?: WelchTTestResult;
+  km_survival?: KmSurvivalResult;
+  [key: string]: any;
+}
 </script>
 
 <script setup lang="ts">
@@ -98,7 +133,7 @@ const creatingProject = ref(false);
 // Natural Language Criteria Translation
 const nlQuery = ref("");
 const translating = ref(false);
-const translatedCriteria = ref<any>(null);
+const translatedCriteria = ref<CohortCriteria | null>(null);
 
 // Cohort & CRF Screening
 const screeningCohort = ref(false);
@@ -109,7 +144,7 @@ const crfRecords = ref<ResearchCrfRecordResponse[]>([]);
 
 // Stats Computation
 const computingStats = ref(false);
-const statsResult = ref<any>(null);
+const statsResult = ref<ResearchStatsResponse | null>(null);
 
 // CSV Export
 const exportingCsv = ref(false);
@@ -223,7 +258,13 @@ async function handleAlignCrf() {
 async function handleComputeStats() {
   computingStats.value = true;
   try {
-    // Collect rows from aligned crfRecords or fallback mocked dataset
+    // Build a Map<number, string> from subjects.value (s.id -> s.groupArm)
+    const subjectGroupMap = new Map<number, string>();
+    subjects.value.forEach((s) => {
+      subjectGroupMap.set(s.id, s.groupArm);
+    });
+
+    // Collect rows from aligned crfRecords or fallback mocked dataset with groupArm joined
     const rows =
       crfRecords.value.length > 0
         ? crfRecords.value.map((r) => {
@@ -236,6 +277,7 @@ async function handleComputeStats() {
             return {
               subjectId: r.subjectId,
               visitCode: r.visitCode,
+              groupArm: subjectGroupMap.get(r.subjectId) ?? "UNASSIGNED",
               ...parsedValues,
             };
           })
@@ -366,7 +408,7 @@ onMounted(() => {
             输入临床自然语言纳排要求，AI 智能体将结构化提取年龄、指标阈值并对齐专病库：
           </p>
           <div class="nl-input-row">
-            <input
+            <el-input
               v-model="nlQuery"
               data-testid="nl-criteria-input"
               class="custom-nl-input"
@@ -434,26 +476,26 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- Subject List Preview -->
+          <!-- Subject List Table via ElTable -->
           <div v-if="subjects.length > 0" class="subjects-table-box">
-            <table class="sub-table">
-              <thead>
-                <tr>
-                  <th>受试者编号</th>
-                  <th>分组队列</th>
-                  <th>纳入状态</th>
-                  <th>筛入时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="s in subjects" :key="s.id">
-                  <td class="sub-code">{{ s.subjectCode }}</td>
-                  <td><el-tag size="small">{{ s.groupArm }}</el-tag></td>
-                  <td><el-tag size="small" type="success">{{ s.inclusionStatus }}</el-tag></td>
-                  <td>{{ s.enrolledAt }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <el-table :data="subjects" stripe style="width: 100%">
+              <el-table-column prop="subjectCode" label="受试者编号" width="160">
+                <template #default="{ row }">
+                  <span class="sub-code">{{ row.subjectCode }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="groupArm" label="分组队列" width="130">
+                <template #default="{ row }">
+                  <el-tag size="small">{{ row.groupArm }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="inclusionStatus" label="纳入状态" width="130">
+                <template #default="{ row }">
+                  <el-tag size="small" type="success">{{ row.inclusionStatus }}</el-tag>
+                </template>
+              </el-table-column>
+              <el-table-column prop="enrolledAt" label="筛入时间" min-width="160" />
+            </el-table>
           </div>
           <div v-else class="empty-state">
             点击上方【智能初筛队列】根据当前项目准入条件扫描匹配患者
@@ -527,7 +569,7 @@ onMounted(() => {
             </div>
             <div class="stat-line">
               <span class="stat-lbl">显著性检验 (p_value):</span>
-              <span class="stat-val" :class="{ 'p-sig': statsResult.welch_t_test?.p_value < 0.05 }">
+              <span class="stat-val" :class="{ 'p-sig': (statsResult.welch_t_test?.p_value ?? 1) < 0.05 }">
                 {{ statsResult.welch_t_test?.p_value ?? "-" }}
               </span>
             </div>
@@ -578,7 +620,7 @@ onMounted(() => {
           <el-input
             v-model="newProjectForm.criteriaJson"
             type="textarea"
-            rows="3"
+            :rows="3"
             placeholder="{}"
           />
         </el-form-item>
@@ -712,19 +754,6 @@ onMounted(() => {
 
 .custom-nl-input {
   flex: 1;
-  height: 36px;
-  padding: 0 12px;
-  font-size: 13px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  outline: none;
-  background: var(--surface);
-  color: var(--text);
-  transition: border-color 0.2s;
-}
-
-.custom-nl-input:focus {
-  border-color: var(--primary);
 }
 
 .translated-result-box {
@@ -795,25 +824,6 @@ onMounted(() => {
 
 .subjects-table-box {
   overflow-x: auto;
-}
-
-.sub-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.sub-table th {
-  background: var(--bg);
-  padding: 8px 10px;
-  text-align: left;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-muted);
-}
-
-.sub-table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
 }
 
 .sub-code {

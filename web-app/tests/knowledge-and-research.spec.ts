@@ -88,7 +88,9 @@ describe("KnowledgeCenterView & ResearchWorkspaceView & DiseaseConfigView Suite"
       const wrapper = mount(ResearchWorkspaceView);
       await flushPromises();
 
-      await wrapper.find('[data-testid="nl-criteria-input"]').setValue("40-75岁糖化大于8");
+      const nlInput = wrapper.find('[data-testid="nl-criteria-input"]');
+      const targetInput = nlInput.find("input").exists() ? nlInput.find("input") : nlInput;
+      await targetInput.setValue("40-75岁糖化大于8");
       await wrapper.find('[data-testid="translate-criteria-btn"]').trigger("click");
       await flushPromises();
 
@@ -136,7 +138,15 @@ describe("KnowledgeCenterView & ResearchWorkspaceView & DiseaseConfigView Suite"
       expect(statsBtn.exists()).toBe(true);
       await statsBtn.trigger("click");
       await flushPromises();
-      expect(statsSpy).toHaveBeenCalled();
+      expect(statsSpy).toHaveBeenCalledWith(expect.objectContaining({
+        rows: expect.arrayContaining([
+          expect.objectContaining({
+            subjectId: 1,
+            groupArm: "CONTROL",
+          }),
+        ]),
+        group_col: "groupArm",
+      }));
       expect(wrapper.text()).toContain("58.5");
       expect(wrapper.text()).toContain("0.038");
     });
@@ -238,10 +248,14 @@ describe("KnowledgeCenterView & ResearchWorkspaceView & DiseaseConfigView Suite"
 
       const wrapper = mount(DiseaseConfigView);
       await flushPromises();
-
-      await wrapper.find('[data-testid="disease-code-input"]').setValue("HTN");
-      await wrapper.find('[data-testid="disease-name-input"]').setValue("高血压");
-      await wrapper.find('[data-testid="disease-skill-input"]').setValue("hypertension-expert");
+      const setInput = async (testId: string, val: string) => {
+        const el = wrapper.find(`[data-testid="${testId}"]`);
+        const target = el.find("input").exists() ? el.find("input") : el;
+        await target.setValue(val);
+      };
+      await setInput("disease-code-input", "HTN");
+      await setInput("disease-name-input", "高血压");
+      await setInput("disease-skill-input", "hypertension-expert");
       await wrapper.find('[data-testid="create-disease-btn"]').trigger("click");
       await flushPromises();
 
