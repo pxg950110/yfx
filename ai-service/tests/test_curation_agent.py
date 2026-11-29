@@ -11,6 +11,7 @@ from app.db import create_session_factory, init_sqlite_schema
 from app.knowledge.connectors import FetchedKnowledgeItem
 from app.knowledge.embeddings import LocalHashEmbeddingProvider
 from app.knowledge.models import KnowledgeConflict, KnowledgeDocument
+from app.knowledge.retriever import RetrievedChunk
 
 
 class StubCurationClient:
@@ -276,3 +277,218 @@ def test_anthropic_curation_client_normal_response_and_contract():
         "format": {"type": "json_schema", "schema": CurationDecision.model_json_schema()},
     }
     assert "budget_tokens" not in kwargs
+
+
+def test_conflict_target_selection_prioritizes_highest_authority_tier():
+    """验证当检索命中列表中首位为 Tier 2、次位为 Tier 1 时，新入库 Tier 2 优先锁定 Tier 1 判定为 FRONTIER_ALERT。"""
+    Session, embedder = _setup_db()
+
+    decisions = {
+        "New Tier 2 Study": CurationDecision(
+            triage_decision="AUTO_PASS",
+            triage_reason="高质量临床研究",
+            evidence_level="B",
+            doctor_summary="新研究建议更激进的用药。",
+            patient_summary="新药用法。",
+            pico=PicoSummary(population="T2DM", intervention="药物Z", comparison="对照", outcome="效果"),
+            conflict_detected=True,
+            conflict_summary="推荐意见与权威指南有冲突",
+            conflicting_doc_id=None,
+        )
+    }
+
+    mock_retriever = MagicMock()
+    hit_tier2 = RetrievedChunk(
+        chunk_id=10,
+        document_id=101,
+        title="Existing Tier 2 Literature",
+        section_path="Main",
+        page_number=1,
+        content="Tier 2 内容",
+        authority_tier=2,
+        evidence_level="B",
+        publish_year=2025,
+        audience_scope="BOTH",
+        pmid=None,
+        source_url=None,
+        score=0.95,
+    )
+    hit_tier1 = RetrievedChunk(
+        chunk_id=20,
+        document_id=102,
+        title="Existing Tier 1 Guideline",
+        section_path="Main",
+        page_number=1,
+        content="Tier 1 权威指南",
+        authority_tier=1,
+        evidence_level="A",
+        publish_year=2024,
+        audience_scope="BOTH",
+        pmid=None,
+        source_url=None,
+        score=0.85,
+    )
+    mock_retriever.search.return_value = [hit_tier2, hit_tier1]
+
+    with Session() as db:
+        doc_tier2 = KnowledgeDocument(
+            id=101,
+            disease_code="T2DM",
+            title="Existing Tier 2 Literature",
+            doc_type="LITERATURE",
+            authority_tier=2,
+            evidence_level="B",
+            publish_year=2025,
+            content_hash="mock_hash_101",
+            raw_content="Tier 2 内容",
+            status="ACTIVE",
+        )
+        doc_tier1 = KnowledgeDocument(
+            id=102,
+            disease_code="T2DM",
+            title="Existing Tier 1 Guideline",
+            doc_type="GUIDELINE",
+            authority_tier=1,
+            evidence_level="A",
+            publish_year=2024,
+            content_hash="mock_hash_102",
+            raw_content="Tier 1 权威指南",
+            status="ACTIVE",
+        )
+        db.add_all([doc_tier2, doc_tier1])
+        db.flush()
+
+        svc = KnowledgeIngestionService(
+            embedder=embedder,
+            curator=StubCurationClient(decisions),
+            retriever=mock_retriever,
+        )
+
+        incoming_tier2 = FetchedKnowledgeItem(
+            "New Tier 2 Study",
+            "新研究关于药物Z在T2DM中的临床试验。",
+            "PUBMED",
+            "LITERATURE",
+            2,
+            "B",
+            2026,
+            pmid="777888",
+        )
+        doc = svc.ingest_fetched_item(db, incoming_tier2, disease_code="T2DM")
+        assert doc.status == "ACTIVE"
+
+        conflicts = db.scalars(select(KnowledgeConflict)).all()
+        assert len(conflicts) == 1
+        conflict = conflicts[0]
+        # 必须锁定 Tier 1 权威指南 (doc_id=102)，类型必须为 FRONTIER_ALERT，绝不可标记为 SUPERSEDE_CANDIDATE
+        assert conflict.existing_document_id == 102
+        assert conflict.conflict_type == "FRONTIER_ALERT"
+        assert conflict.new_document_id == doc.id
+
+
+def test_conflict_target_selection_respects_explicit_conflicting_doc_id():
+    """验证当模型明确指出 conflicting_doc_id 时，优先锁定指定的目标文档。"""
+    Session, embedder = _setup_db()
+
+    decisions = {
+        "New Tier 2 Study Specific": CurationDecision(
+            triage_decision="AUTO_PASS",
+            triage_reason="高质量临床研究",
+            evidence_level="B",
+            doctor_summary="新研究建议更激进的用药。",
+            patient_summary="新药用法。",
+            pico=PicoSummary(population="T2DM", intervention="药物Z", comparison="对照", outcome="效果"),
+            conflict_detected=True,
+            conflict_summary="明确推翻既往同级文献研究结论",
+            conflicting_doc_id=201,  # 显式指定与 Tier 2 文献冲突
+        )
+    }
+
+    mock_retriever = MagicMock()
+    hit_tier2 = RetrievedChunk(
+        chunk_id=30,
+        document_id=201,
+        title="Specific Tier 2 Literature",
+        section_path="Main",
+        page_number=1,
+        content="既往同级文献结论",
+        authority_tier=2,
+        evidence_level="B",
+        publish_year=2025,
+        audience_scope="BOTH",
+        pmid=None,
+        source_url=None,
+        score=0.92,
+    )
+    hit_tier1 = RetrievedChunk(
+        chunk_id=40,
+        document_id=202,
+        title="Unrelated Tier 1 Guideline",
+        section_path="Main",
+        page_number=1,
+        content="不冲突的指南",
+        authority_tier=1,
+        evidence_level="A",
+        publish_year=2024,
+        audience_scope="BOTH",
+        pmid=None,
+        source_url=None,
+        score=0.88,
+    )
+    mock_retriever.search.return_value = [hit_tier2, hit_tier1]
+
+    with Session() as db:
+        doc_tier2 = KnowledgeDocument(
+            id=201,
+            disease_code="T2DM",
+            title="Specific Tier 2 Literature",
+            doc_type="LITERATURE",
+            authority_tier=2,
+            evidence_level="B",
+            publish_year=2025,
+            content_hash="mock_hash_201",
+            raw_content="既往同级文献结论",
+            status="ACTIVE",
+        )
+        doc_tier1 = KnowledgeDocument(
+            id=202,
+            disease_code="T2DM",
+            title="Unrelated Tier 1 Guideline",
+            doc_type="GUIDELINE",
+            authority_tier=1,
+            evidence_level="A",
+            publish_year=2024,
+            content_hash="mock_hash_202",
+            raw_content="不冲突的指南",
+            status="ACTIVE",
+        )
+        db.add_all([doc_tier2, doc_tier1])
+        db.flush()
+
+        svc = KnowledgeIngestionService(
+            embedder=embedder,
+            curator=StubCurationClient(decisions),
+            retriever=mock_retriever,
+        )
+
+        incoming_tier2 = FetchedKnowledgeItem(
+            "New Tier 2 Study Specific",
+            "新研究关于药物Z在T2DM中的临床试验。",
+            "PUBMED",
+            "LITERATURE",
+            2,
+            "B",
+            2026,
+            pmid="999888",
+        )
+        doc = svc.ingest_fetched_item(db, incoming_tier2, disease_code="T2DM")
+        assert doc.status == "ACTIVE"
+
+        conflicts = db.scalars(select(KnowledgeConflict)).all()
+        assert len(conflicts) == 1
+        conflict = conflicts[0]
+        # 显式指定的目标文档 201 (Tier 2)，同级更新判定为 SUPERSEDE_CANDIDATE
+        assert conflict.existing_document_id == 201
+        assert conflict.conflict_type == "SUPERSEDE_CANDIDATE"
+        assert conflict.new_document_id == doc.id
+

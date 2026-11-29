@@ -32,6 +32,7 @@ class CurationDecision(BaseModel):
         pico: 结构化 PICO 要素。
         conflict_detected: 是否与现有同专病活跃条目存在核心临床推荐冲突。
         conflict_summary: 冲突点差异摘要。
+        conflicting_doc_id: 发生冲突的既有文档ID（对应参考片段中的 doc_id）。
     """
 
     triage_decision: Literal["AUTO_PASS", "NEEDS_REVIEW", "REJECTED"] = Field(
@@ -44,3 +45,4 @@ class CurationDecision(BaseModel):
     pico: PicoSummary = Field(default_factory=PicoSummary, description="PICO要素结构化总结")
     conflict_detected: bool = Field(default=False, description="是否与既有知识存在核心推荐冲突")
     conflict_summary: str = Field(default="", description="冲突差异要点说明")
+    conflicting_doc_id: int | None = Field(default=None, description="冲突指向的既有文档ID（对应参考片段中的 doc_id）")

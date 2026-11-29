@@ -71,7 +71,8 @@ class AnthropicCurationClient:
             "请严格输出 JSON（符合给定 schema）：\n"
             "1) 初筛 triage_decision (AUTO_PASS / NEEDS_REVIEW / REJECTED) 与理由 triage_reason；\n"
             "2) PICO 要素与医生专业版摘要 doctor_summary + 患者科普版摘要 patient_summary；\n"
-            "3) 与现有参考片段是否存在核心目标值/一线用药冲突 conflict_detected 与 conflict_summary。"
+            "3) 与现有参考片段是否存在核心目标值/一线用药冲突 conflict_detected 与 conflict_summary；"
+            "若检测到冲突，请在 conflicting_doc_id 中指定产生冲突的既有片段对应的 [doc_id=...] 数字编号（若无法定位具体片段或全量不一致可为 null）。"
         )
         response = self._client.beta.messages.create(
             model=self._model,
@@ -97,16 +98,22 @@ class AnthropicCurationClient:
 class KnowledgeIngestionService:
     """专病知识条目入库管道服务，支持幂等校验、自动审核、切片向量化与权威分级冲突保护。"""
 
-    def __init__(self, embedder: EmbeddingProvider, curator: CurationClient) -> None:
+    def __init__(
+        self,
+        embedder: EmbeddingProvider,
+        curator: CurationClient,
+        retriever: HybridRetriever | None = None,
+    ) -> None:
         """初始化入库管道服务。
 
         Args:
             embedder: 向量嵌入模型提供方实例。
             curator: 知识审查决策客户端实例。
+            retriever: 可选注入的混合检索器（缺省时使用 HybridRetriever(embedder)）。
         """
         self._embedder = embedder
         self._curator = curator
-        self._retriever = HybridRetriever(embedder)
+        self._retriever = retriever or HybridRetriever(embedder)
 
     def ingest_fetched_item(
         self,
@@ -194,16 +201,31 @@ class KnowledgeIngestionService:
                 )
 
         if decision.conflict_detected and prior_hits and doc_status in {"ACTIVE", "PENDING_REVIEW"}:
-            top_existing = prior_hits[0]
-            # 权威层级冲突保护：低权威层级文献绝不可自动替代高权威指南
-            conflict_type = (
-                "SUPERSEDE_CANDIDATE" if item.authority_tier <= top_existing.authority_tier else "FRONTIER_ALERT"
-            )
+            matched_hit = None
+            if decision.conflicting_doc_id is not None:
+                matched_hit = next((h for h in prior_hits if h.document_id == decision.conflicting_doc_id), None)
+
+            if matched_hit is not None:
+                target_hit = matched_hit
+                conflict_type = (
+                    "SUPERSEDE_CANDIDATE" if item.authority_tier <= target_hit.authority_tier else "FRONTIER_ALERT"
+                )
+            else:
+                # 默认选取权威层级最高（tier值最小）的命中文档，分值相同时按检索得分降序
+                target_hit = min(prior_hits, key=lambda h: (h.authority_tier, -h.score))
+                # 若参考列表中存在任何权威层级高于当前条目的条目，一律标记为 FRONTIER_ALERT，绝不标记为 SUPERSEDE_CANDIDATE
+                has_higher_authority_hit = any(h.authority_tier < item.authority_tier for h in prior_hits)
+                conflict_type = (
+                    "FRONTIER_ALERT"
+                    if has_higher_authority_hit or item.authority_tier > target_hit.authority_tier
+                    else "SUPERSEDE_CANDIDATE"
+                )
+
             db.add(
                 KnowledgeConflict(
                     disease_code=disease_code,
                     new_document_id=doc.id,
-                    existing_document_id=top_existing.document_id,
+                    existing_document_id=target_hit.document_id,
                     conflict_type=conflict_type,
                     summary=decision.conflict_summary or "检测到核心推荐意见差异",
                     resolution_status="PENDING",
