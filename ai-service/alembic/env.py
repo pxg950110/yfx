@@ -14,6 +14,7 @@ from sqlalchemy import engine_from_config, pool
 from app.config import settings
 from app.db import Base
 import app.knowledge.models  # noqa: F401
+import app.runtime.models  # noqa: F401
 
 config = context.config
 target_metadata = Base.metadata
