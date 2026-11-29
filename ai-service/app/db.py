@@ -31,6 +31,7 @@ def build_engine(database_url: str | None = None) -> Engine:
 def init_sqlite_schema(engine: Engine) -> None:
     """在 SQLite 测试库中初始化 knowledge 等领域表结构。"""
     import app.knowledge.models  # noqa: F401
+    import app.runtime.models  # noqa: F401
     if engine.dialect.name == "sqlite":
         engine = engine.execution_options(schema_translate_map={"knowledge": None, "agent": None})
     Base.metadata.create_all(bind=engine)
