@@ -42,10 +42,12 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 医疗 AI 数据中心核心服务实现类。
@@ -423,13 +425,22 @@ public class DataCenterServiceImpl implements DataCenterService {
         if (request.diagnoses() != null) {
             String screeningDoctor = (request.encounter() != null && request.encounter().attendingDoctor() != null)
                     ? request.encounter().attendingDoctor() : "SYSTEM";
+            Set<String> seenDiagnosisKeys = new HashSet<>();
             for (CommitClinicalBundleRequest.DiagnosisRequest dReq : request.diagnoses()) {
                 LocalDateTime diagnosedAt = parseDateTime(dReq.diagnosedAt(), "diagnosedAt");
 
                 boolean alreadyExists = false;
-                if (dReq.rawEventId() != null) {
-                    alreadyExists = diagnosisRepository.existsByPatientIdAndRawEventIdAndIcd10Code(patientId, dReq.rawEventId(), dReq.icd10Code())
-                            || diagnosisRepository.existsByPatientIdAndRawEventId(patientId, dReq.rawEventId());
+                String dedupKey = dReq.rawEventId() != null
+                        ? "raw:" + dReq.rawEventId() + ":" + dReq.icd10Code()
+                        : (encounterId != null ? "enc:" + encounterId + ":" + dReq.icd10Code() : "code:" + dReq.icd10Code());
+
+                if (!seenDiagnosisKeys.add(dedupKey)) {
+                    alreadyExists = true;
+                } else if (dReq.rawEventId() != null) {
+                    alreadyExists = diagnosisRepository.existsByPatientIdAndRawEventIdAndIcd10Code(patientId, dReq.rawEventId(), dReq.icd10Code());
+                    if (!alreadyExists && encounterId != null) {
+                        alreadyExists = diagnosisRepository.existsByPatientIdAndEncounterIdAndIcd10Code(patientId, encounterId, dReq.icd10Code());
+                    }
                 } else if (encounterId != null) {
                     alreadyExists = diagnosisRepository.existsByPatientIdAndEncounterIdAndIcd10Code(patientId, encounterId, dReq.icd10Code());
                 } else {
@@ -457,14 +468,24 @@ public class DataCenterServiceImpl implements DataCenterService {
 
         int medicationsCount = 0;
         if (request.medications() != null) {
+            Set<String> seenMedicationKeys = new HashSet<>();
             for (CommitClinicalBundleRequest.MedicationRequest mReq : request.medications()) {
                 LocalDate startDate = parseDate(mReq.startDate(), "startDate");
                 LocalDate endDate = parseDate(mReq.endDate(), "endDate");
 
                 boolean alreadyExists = false;
-                if (mReq.rawEventId() != null) {
-                    alreadyExists = medicationRepository.existsByPatientIdAndRawEventIdAndGenericName(patientId, mReq.rawEventId(), mReq.genericName())
-                            || medicationRepository.existsByPatientIdAndRawEventId(patientId, mReq.rawEventId());
+                String dedupKey = mReq.rawEventId() != null
+                        ? "raw:" + mReq.rawEventId() + ":" + mReq.genericName()
+                        : (encounterId != null ? "enc:" + encounterId + ":" + mReq.genericName() + ":" + startDate
+                                               : "name:" + mReq.genericName() + ":" + startDate);
+
+                if (!seenMedicationKeys.add(dedupKey)) {
+                    alreadyExists = true;
+                } else if (mReq.rawEventId() != null) {
+                    alreadyExists = medicationRepository.existsByPatientIdAndRawEventIdAndGenericName(patientId, mReq.rawEventId(), mReq.genericName());
+                    if (!alreadyExists && encounterId != null) {
+                        alreadyExists = medicationRepository.existsByPatientIdAndEncounterIdAndGenericNameAndStartDate(patientId, encounterId, mReq.genericName(), startDate);
+                    }
                 } else if (encounterId != null) {
                     alreadyExists = medicationRepository.existsByPatientIdAndEncounterIdAndGenericNameAndStartDate(patientId, encounterId, mReq.genericName(), startDate);
                 } else {
@@ -492,13 +513,23 @@ public class DataCenterServiceImpl implements DataCenterService {
 
         int reportsCount = 0;
         if (request.reports() != null) {
+            Set<String> seenReportKeys = new HashSet<>();
             for (CommitClinicalBundleRequest.LabReportRequest rReq : request.reports()) {
                 LocalDateTime reportedAt = parseDateTime(rReq.reportedAt(), "reportedAt");
 
                 boolean alreadyExists = false;
-                if (rReq.rawEventId() != null) {
-                    alreadyExists = reportRepository.existsByPatientIdAndRawEventIdAndReportName(patientId, rReq.rawEventId(), rReq.reportName())
-                            || reportRepository.existsByPatientIdAndRawEventId(patientId, rReq.rawEventId());
+                String dedupKey = rReq.rawEventId() != null
+                        ? "raw:" + rReq.rawEventId() + ":" + rReq.reportName()
+                        : (encounterId != null ? "enc:" + encounterId + ":" + rReq.reportName() + ":" + reportedAt
+                                               : "name:" + rReq.reportName() + ":" + reportedAt);
+
+                if (!seenReportKeys.add(dedupKey)) {
+                    alreadyExists = true;
+                } else if (rReq.rawEventId() != null) {
+                    alreadyExists = reportRepository.existsByPatientIdAndRawEventIdAndReportName(patientId, rReq.rawEventId(), rReq.reportName());
+                    if (!alreadyExists && encounterId != null) {
+                        alreadyExists = reportRepository.existsByPatientIdAndEncounterIdAndReportNameAndReportedAt(patientId, encounterId, rReq.reportName(), reportedAt);
+                    }
                 } else if (encounterId != null) {
                     alreadyExists = reportRepository.existsByPatientIdAndEncounterIdAndReportNameAndReportedAt(patientId, encounterId, rReq.reportName(), reportedAt);
                 } else {
@@ -524,13 +555,23 @@ public class DataCenterServiceImpl implements DataCenterService {
 
         int documentsCount = 0;
         if (request.documents() != null) {
+            Set<String> seenDocumentKeys = new HashSet<>();
             for (CommitClinicalBundleRequest.ClinicalDocumentRequest docReq : request.documents()) {
                 LocalDateTime authoredAt = parseDateTime(docReq.authoredAt(), "authoredAt");
 
                 boolean alreadyExists = false;
-                if (docReq.rawEventId() != null) {
-                    alreadyExists = documentRepository.existsByPatientIdAndRawEventIdAndTitle(patientId, docReq.rawEventId(), docReq.title())
-                            || documentRepository.existsByPatientIdAndRawEventId(patientId, docReq.rawEventId());
+                String dedupKey = docReq.rawEventId() != null
+                        ? "raw:" + docReq.rawEventId() + ":" + docReq.title()
+                        : (encounterId != null ? "enc:" + encounterId + ":" + docReq.title()
+                                               : "title:" + docReq.title() + ":" + authoredAt);
+
+                if (!seenDocumentKeys.add(dedupKey)) {
+                    alreadyExists = true;
+                } else if (docReq.rawEventId() != null) {
+                    alreadyExists = documentRepository.existsByPatientIdAndRawEventIdAndTitle(patientId, docReq.rawEventId(), docReq.title());
+                    if (!alreadyExists && encounterId != null) {
+                        alreadyExists = documentRepository.existsByPatientIdAndEncounterIdAndTitle(patientId, encounterId, docReq.title());
+                    }
                 } else if (encounterId != null) {
                     alreadyExists = documentRepository.existsByPatientIdAndEncounterIdAndTitle(patientId, encounterId, docReq.title());
                 } else {

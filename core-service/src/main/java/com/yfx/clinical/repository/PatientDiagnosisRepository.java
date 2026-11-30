@@ -30,15 +30,6 @@ public interface PatientDiagnosisRepository extends JpaRepository<PatientDiagnos
     Optional<PatientDiagnosis> findByPatientIdAndIcd10Code(Long patientId, String icd10Code);
 
     /**
-     * 检查患者指定原始事件的诊断记录是否存在。
-     *
-     * @param patientId 患者 ID
-     * @param rawEventId 原始事件 ID
-     * @return 是否存在
-     */
-    boolean existsByPatientIdAndRawEventId(Long patientId, Long rawEventId);
-
-    /**
      * 检查患者指定原始事件及 ICD-10 编码的诊断记录是否存在。
      *
      * @param patientId 患者 ID

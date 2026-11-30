@@ -21,15 +21,6 @@ public interface ClinicalDocumentRepository extends JpaRepository<ClinicalDocume
     List<ClinicalDocument> findByPatientIdOrderByAuthoredAtDesc(Long patientId);
 
     /**
-     * 检查患者指定原始事件的病历文书是否存在。
-     *
-     * @param patientId 患者 ID
-     * @param rawEventId 原始事件 ID
-     * @return 是否存在
-     */
-    boolean existsByPatientIdAndRawEventId(Long patientId, Long rawEventId);
-
-    /**
      * 检查患者指定原始事件及标题的病历文书是否存在。
      *
      * @param patientId 患者 ID

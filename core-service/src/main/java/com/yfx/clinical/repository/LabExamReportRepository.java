@@ -29,15 +29,6 @@ public interface LabExamReportRepository extends JpaRepository<LabExamReport, Lo
     List<LabExamReport> findTop20ByPatientIdOrderByReportedAtDesc(Long patientId);
 
     /**
-     * 检查患者指定原始事件的检验检查报告是否存在。
-     *
-     * @param patientId 患者 ID
-     * @param rawEventId 原始事件 ID
-     * @return 是否存在
-     */
-    boolean existsByPatientIdAndRawEventId(Long patientId, Long rawEventId);
-
-    /**
      * 检查患者指定原始事件及报告名称的检验检查报告是否存在。
      *
      * @param patientId 患者 ID

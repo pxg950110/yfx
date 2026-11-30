@@ -301,11 +301,19 @@ class DataCenterServiceTest {
                         new CommitClinicalBundleRequest.DiagnosisRequest(
                                 "I10", "原发性高血压", "PRIMARY",
                                 "2026-11-29T10:15:00", "CONFIRMED", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "E11.9", "2型糖尿病", "COMORBIDITY",
+                                "2026-11-29T10:16:00", "CONFIRMED", rawEventId
                         )
                 ),
                 List.of(
                         new CommitClinicalBundleRequest.MedicationRequest(
                                 "络活喜", "苯磺酸氨氯地平片", "5mg", "Qd", "口服",
+                                "2026-11-29", null, "ACTIVE", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "格华止", "盐酸二甲双胍片", "0.5g", "Bid", "口服",
                                 "2026-11-29", null, "ACTIVE", rawEventId
                         )
                 ),
@@ -313,12 +321,20 @@ class DataCenterServiceTest {
                         new CommitClinicalBundleRequest.LabReportRequest(
                                 "ECG", "常规心电图报告", "正常心电图", "[]",
                                 "2026-11-29T10:30:00", "NORMAL", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "LAB", "生化全套检验报告单", "空腹血糖升高", "[]",
+                                "2026-11-29T10:35:00", "ABNORMAL", rawEventId
                         )
                 ),
                 List.of(
                         new CommitClinicalBundleRequest.ClinicalDocumentRequest(
                                 "OUTPATIENT_NOTE", "门诊病历", "患者常规复诊，诉血压平稳...",
                                 "{}", "2026-11-29T10:20:00", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "FOLLOW_UP", "慢病随访记录", "饮食控制指导...",
+                                "{}", "2026-11-29T10:25:00", rawEventId
                         )
                 ),
                 List.of(),
@@ -330,22 +346,129 @@ class DataCenterServiceTest {
         Map<String, Object> firstCommit = dataCenterService.commitBundle(bundle);
         assertThat(firstCommit.get("success")).isEqualTo(true);
 
+        // 验证多实体共享相同 rawEventId 时，首次提交全部持久化成功（每个子实体类型均为 2 条）
         assertThat(encounterRepository.findByPatientIdOrderByVisitAtDesc(p.getId())).hasSize(1);
-        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(1);
-        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(1);
-        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(1);
-        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(1);
+        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(2);
+        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(2);
+        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(2);
+        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(2);
 
         // 第二次重试提交相同 bundle（相同 rawEventId 与流水号）
         Map<String, Object> retryCommit = dataCenterService.commitBundle(bundle);
         assertThat(retryCommit.get("success")).isEqualTo(true);
 
-        // 验证子实体绝对不产生任何重复记录
+        // 验证子实体重试绝对不产生任何重复记录，仍然精确保持 2 条
         assertThat(encounterRepository.findByPatientIdOrderByVisitAtDesc(p.getId())).hasSize(1);
-        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(1);
-        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(1);
-        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(1);
-        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(1);
+        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(2);
+        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(2);
+        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(2);
+        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(2);
+    }
+
+    @Test
+    @DisplayName("测试 commitBundle 单次调用内列表包含重复项时安全去重且不破坏共享 rawEventId 的多项持久化")
+    void testCommitBundleDeduplicationWithinSameListWithSameRawEventId() {
+        PatientProfile p = patientEnrollmentService.createPatient(
+                "P-DC-DEDUP-INLIST", "单包去重", "F", LocalDate.of(1982, 5, 20), "13900008888", "{}"
+        );
+
+        RawClinicalEvent raw = new RawClinicalEvent();
+        raw.setSourceSystem("HIS");
+        raw.setExternalEventId("EXT-INLIST-01");
+        raw.setPatientRef(p.getPatientNo());
+        raw.setEventType("EMR");
+        raw.setPayloadJson("{}");
+        raw.setProcessStatus("RECEIVED");
+        raw = rawEventRepository.save(raw);
+        Long rawEventId = raw.getId();
+
+        // 构造在同一个 bundle 请求列表中包含重复项（3个输入项，其中第1项与第3项完全重复）
+        CommitClinicalBundleRequest bundle = new CommitClinicalBundleRequest(
+                p.getId(),
+                p.getPatientPseudoId(),
+                new CommitClinicalBundleRequest.EncounterRequest(
+                        "ENC-INLIST-01", "OUTPATIENT", "内分泌科", "张医生",
+                        "2026-11-29T11:00:00", null, "慢病复查", rawEventId
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "I10", "原发性高血压", "PRIMARY",
+                                "2026-11-29T11:15:00", "CONFIRMED", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "E11.9", "2型糖尿病", "COMORBIDITY",
+                                "2026-11-29T11:16:00", "CONFIRMED", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.DiagnosisRequest(
+                                "I10", "原发性高血压（重复项）", "PRIMARY",
+                                "2026-11-29T11:15:00", "CONFIRMED", rawEventId
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "络活喜", "苯磺酸氨氯地平片", "5mg", "Qd", "口服",
+                                "2026-11-29", null, "ACTIVE", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "格华止", "盐酸二甲双胍片", "0.5g", "Bid", "口服",
+                                "2026-11-29", null, "ACTIVE", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.MedicationRequest(
+                                "络活喜同类", "苯磺酸氨氯地平片", "5mg", "Qd", "口服",
+                                "2026-11-29", null, "ACTIVE", rawEventId
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "ECG", "常规心电图报告", "正常心电图", "[]",
+                                "2026-11-29T11:30:00", "NORMAL", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "LAB", "生化全套检验报告单", "空腹血糖升高", "[]",
+                                "2026-11-29T11:35:00", "ABNORMAL", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.LabReportRequest(
+                                "ECG", "常规心电图报告", "正常心电图重复项", "[]",
+                                "2026-11-29T11:30:00", "NORMAL", rawEventId
+                        )
+                ),
+                List.of(
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "OUTPATIENT_NOTE", "门诊初诊病历", "病历内容...",
+                                "{}", "2026-11-29T11:20:00", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "FOLLOW_UP", "慢病随访记录", "随访记录内容...",
+                                "{}", "2026-11-29T11:25:00", rawEventId
+                        ),
+                        new CommitClinicalBundleRequest.ClinicalDocumentRequest(
+                                "OUTPATIENT_NOTE", "门诊初诊病历", "病历内容重复项...",
+                                "{}", "2026-11-29T11:20:00", rawEventId
+                        )
+                ),
+                List.of(),
+                null,
+                "BATCH-INLIST-01"
+        );
+
+        Map<String, Object> commitRes = dataCenterService.commitBundle(bundle);
+        assertThat(commitRes.get("success")).isEqualTo(true);
+
+        // 验证单次提交中，重复项被去重，有效异名项均被成功持久化（各2条）
+        assertThat(encounterRepository.findByPatientIdOrderByVisitAtDesc(p.getId())).hasSize(1);
+        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(2);
+        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(2);
+        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(2);
+        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(2);
+
+        // 重试提交再次验证幂等性
+        Map<String, Object> retryRes = dataCenterService.commitBundle(bundle);
+        assertThat(retryRes.get("success")).isEqualTo(true);
+        assertThat(encounterRepository.findByPatientIdOrderByVisitAtDesc(p.getId())).hasSize(1);
+        assertThat(diagnosisRepository.findByPatientIdOrderByDiagnosedAtDesc(p.getId())).hasSize(2);
+        assertThat(medicationRepository.findByPatientIdOrderByStartDateDesc(p.getId())).hasSize(2);
+        assertThat(reportRepository.findByPatientIdOrderByReportedAtDesc(p.getId())).hasSize(2);
+        assertThat(documentRepository.findByPatientIdOrderByAuthoredAtDesc(p.getId())).hasSize(2);
     }
 
     @Test
