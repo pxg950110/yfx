@@ -71,6 +71,98 @@ public class JdbcViewClinicalExtractor implements ClinicalSourceExtractor {
         LocalDateTime t1 = LocalDateTime.of(2026, 11, 20, 9, 30, 0);
         LocalDateTime t2 = LocalDateTime.of(2026, 11, 25, 14, 0, 0);
 
+        // 支持模拟部分失败或全部失败场景以验证事务隔离与批次状态
+        if (connector.getEndpointOrPath() != null && connector.getEndpointOrPath().contains("partial")) {
+            CommitClinicalBundleRequest validBundle = new CommitClinicalBundleRequest(
+                    null,
+                    "P-MOCK-PARTIAL-001",
+                    new CommitClinicalBundleRequest.EncounterRequest(
+                            "ENC-PARTIAL-001",
+                            "OUTPATIENT",
+                            "内分泌科",
+                            "李医生",
+                            t1,
+                            null,
+                            "门诊初诊",
+                            null
+                    ),
+                    List.of(new CommitClinicalBundleRequest.DiagnosisRequest(
+                            "E11.9",
+                            "2型糖尿病",
+                            "PRIMARY",
+                            t1,
+                            "CONFIRMED",
+                            null
+                    )),
+                    List.of(new CommitClinicalBundleRequest.MedicationRequest(
+                            "二甲双胍片",
+                            "盐酸二甲双胍",
+                            "0.5g",
+                            "TID",
+                            "口服",
+                            LocalDate.of(2026, 11, 20),
+                            null,
+                            "ACTIVE",
+                            null
+                    )),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    connector.getId(),
+                    null
+            );
+            CommitClinicalBundleRequest failingBundle = new CommitClinicalBundleRequest(
+                    null,
+                    "P-MOCK-FAIL-001",
+                    new CommitClinicalBundleRequest.EncounterRequest(
+                            null, // encounter_no 数据库非空约束将抛出 DataIntegrityViolationException
+                            "OUTPATIENT",
+                            "内分泌科",
+                            "李医生",
+                            t1.toString(),
+                            null,
+                            "触发数据库约束失败",
+                            null
+                    ),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    connector.getId(),
+                    null
+            );
+            bundles.add(validBundle);
+            bundles.add(failingBundle);
+            return bundles;
+        }
+
+        if (connector.getEndpointOrPath() != null && (connector.getEndpointOrPath().contains("failing") || connector.getEndpointOrPath().contains("error"))) {
+            CommitClinicalBundleRequest failingBundle = new CommitClinicalBundleRequest(
+                    null,
+                    "P-MOCK-FAIL-001",
+                    new CommitClinicalBundleRequest.EncounterRequest(
+                            null,
+                            "OUTPATIENT",
+                            "内分泌科",
+                            "李医生",
+                            t1.toString(),
+                            null,
+                            "触发数据库约束失败",
+                            null
+                    ),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    List.of(),
+                    connector.getId(),
+                    null
+            );
+            bundles.add(failingBundle);
+            return bundles;
+        }
+
         boolean include1 = (watermark == null || watermark.isBlank() || watermark.compareTo(t1.toString()) < 0);
         boolean include2 = (watermark == null || watermark.isBlank() || watermark.compareTo(t2.toString()) < 0);
 
@@ -326,7 +418,8 @@ public class JdbcViewClinicalExtractor implements ClinicalSourceExtractor {
                 if (node.hasNonNull("sql")) {
                     return node.get("sql").asText();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                log.warn("从 configJson 提取 sql 属性异常: {}", e.getMessage(), e);
             }
         }
         return null;
@@ -353,7 +446,8 @@ public class JdbcViewClinicalExtractor implements ClinicalSourceExtractor {
                 if (node.hasNonNull("driverClassName")) {
                     driver = node.get("driverClassName").asText();
                 }
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                log.warn("从 configJson 提取数据源连接属性异常: {}", e.getMessage(), e);
             }
         }
 

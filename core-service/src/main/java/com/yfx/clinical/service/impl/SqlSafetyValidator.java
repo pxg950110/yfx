@@ -2,6 +2,8 @@ package com.yfx.clinical.service.impl;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -12,6 +14,7 @@ import java.util.regex.Pattern;
  */
 public final class SqlSafetyValidator {
 
+    private static final Logger log = LoggerFactory.getLogger(SqlSafetyValidator.class);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private static final Pattern SINGLE_LINE_COMMENT = Pattern.compile("--[^\r\n]*");
@@ -85,8 +88,8 @@ public final class SqlSafetyValidator {
                 }
             } catch (IllegalArgumentException e) {
                 throw e;
-            } catch (Exception ignored) {
-                // JSON 解析非致命，继续检查其他字段
+            } catch (Exception e) {
+                log.warn("从 configJson 提取 sql 校验时发生异常: {}", e.getMessage(), e);
             }
         }
 

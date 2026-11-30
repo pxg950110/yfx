@@ -25,7 +25,10 @@ import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
@@ -53,6 +56,7 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
     private final PatientEnrollmentService enrollmentService;
     private final DataCenterService dataCenterService;
     private final List<ClinicalSourceExtractor> extractors;
+    private final TransactionTemplate requiresNewTx;
 
     @Value("${yfx.datacenter.scheduling-enabled:false}")
     private boolean schedulingEnabled;
@@ -67,6 +71,7 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
      * @param enrollmentService 患者入组服务
      * @param dataCenterService 数据中心核心服务
      * @param extractors 临床数据抽取适配器集合
+     * @param transactionManager 事务管理器
      */
     public ClinicalConnectorSyncServiceImpl(
             DataSourceConnectorRepository connectorRepository,
@@ -75,7 +80,8 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
             PatientProfileRepository profileRepository,
             PatientEnrollmentService enrollmentService,
             DataCenterService dataCenterService,
-            List<ClinicalSourceExtractor> extractors) {
+            List<ClinicalSourceExtractor> extractors,
+            PlatformTransactionManager transactionManager) {
         this.connectorRepository = connectorRepository;
         this.batchRepository = batchRepository;
         this.rawEventRepository = rawEventRepository;
@@ -83,6 +89,9 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
         this.enrollmentService = enrollmentService;
         this.dataCenterService = dataCenterService;
         this.extractors = extractors != null ? extractors : List.of();
+
+        this.requiresNewTx = new TransactionTemplate(transactionManager);
+        this.requiresNewTx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     @Override
@@ -153,7 +162,6 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public DataIngestionBatchResponse syncConnector(Long id) {
         DataSourceConnector connector = connectorRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "连接器不存在: " + id));
@@ -189,76 +197,15 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
 
         for (CommitClinicalBundleRequest bundle : bundles) {
             try {
-                // 1. 确保患者基线档案存在
-                PatientProfile patient = null;
-                if (bundle.patientId() != null) {
-                    patient = profileRepository.findById(bundle.patientId()).orElse(null);
-                }
-                if (patient == null && bundle.patientPseudoId() != null) {
-                    patient = profileRepository.findByPatientPseudoId(bundle.patientPseudoId()).orElse(null);
-                }
-                if (patient == null) {
-                    String pseudoId = bundle.patientPseudoId() != null ? bundle.patientPseudoId() : "P-CONN-" + System.currentTimeMillis();
-                    patient = enrollmentService.createPatient(
-                            pseudoId,
-                            "同步接入患者-" + pseudoId,
-                            "M",
-                            LocalDate.of(1975, 5, 20),
-                            "138****0001",
-                            "{}"
-                    );
-                }
-
-                // 2. 幂等持久化 raw_clinical_event（基于 sourceSystem + externalEventId）
-                String sourceSystem = connector.getSourceType();
-                String externalEventId = (bundle.encounter() != null && bundle.encounter().encounterNo() != null)
-                        ? "ENC-" + bundle.encounter().encounterNo()
-                        : (bundle.reports() != null && !bundle.reports().isEmpty()
-                                ? "RPT-" + bundle.reports().get(0).reportName() + "-" + patient.getId()
-                                : "EVT-" + patient.getId() + "-" + System.currentTimeMillis());
-
-                Optional<RawClinicalEvent> existingEvent = rawEventRepository.findBySourceSystemAndExternalEventId(sourceSystem, externalEventId);
-                RawClinicalEvent rawEvent;
-                if (existingEvent.isPresent()) {
-                    rawEvent = existingEvent.get();
-                } else {
-                    rawEvent = new RawClinicalEvent();
-                    rawEvent.setSourceSystem(sourceSystem);
-                    rawEvent.setExternalEventId(externalEventId);
-                    rawEvent.setPatientRef(patient.getPatientNo());
-                    rawEvent.setEventType(connector.getSourceType());
-                    rawEvent.setPayloadJson(OBJECT_MAPPER.writeValueAsString(Map.of(
-                            "patientPseudoId", patient.getPatientPseudoId(),
-                            "source", connector.getName(),
-                            "externalEventId", externalEventId
-                    )));
-                    rawEvent.setRawText("连接器同步原始事件: " + connector.getName() + " [" + externalEventId + "]");
-                    rawEvent.setProcessStatus(RawClinicalEvent.STATUS_PROCESSED);
-                    rawEvent.setReceivedAt(LocalDateTime.now());
-                    rawEvent = rawEventRepository.save(rawEvent);
-                }
-
-                // 3. 构建装配好 rawEventId、connectorId 与 batchNo 的全维临床数据包并原子落库
-                CommitClinicalBundleRequest bundleToCommit = attachMetadata(
-                        bundle,
-                        patient.getId(),
-                        patient.getPatientPseudoId(),
-                        rawEvent.getId(),
-                        connector.getId(),
-                        batchNo
-                );
-                dataCenterService.commitBundle(bundleToCommit);
+                // 事务隔离：每条临床数据包在独立 REQUIRES_NEW 事务边界中执行，单条失败不影响批次台账与其他数据包
+                String watermarkCandidate = requiresNewTx.execute(status -> processAndCommitSingleBundle(bundle, connector, batchNo));
                 autoCommittedCount++;
 
-                // 4. 水位线推进探测
-                if (bundle.encounter() != null && bundle.encounter().visitAt() != null) {
-                    String visitAt = bundle.encounter().visitAt();
-                    if (latestWatermark == null || visitAt.compareTo(latestWatermark) > 0) {
-                        latestWatermark = visitAt;
-                    }
+                if (watermarkCandidate != null && (latestWatermark == null || watermarkCandidate.compareTo(latestWatermark) > 0)) {
+                    latestWatermark = watermarkCandidate;
                 }
             } catch (Exception e) {
-                log.error("同步处理临床数据包失败: {}", e.getMessage(), e);
+                log.error("同步处理单条临床数据包异常失败: {}", e.getMessage(), e);
                 failedCount++;
             }
         }
@@ -267,8 +214,16 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
         batch.setTotalRecords(bundles.size());
         batch.setAutoCommitted(autoCommittedCount);
         batch.setFailedRecords(failedCount);
-        batch.setStatus(failedCount == 0 ? DataIngestionBatch.STATUS_COMPLETED : (autoCommittedCount > 0 ? DataIngestionBatch.STATUS_PARTIAL : DataIngestionBatch.STATUS_FAILED));
-        batch.setQualityScore(autoCommittedCount > 0 ? 100.0 : 0.0);
+        if (failedCount == 0) {
+            batch.setStatus(DataIngestionBatch.STATUS_COMPLETED);
+            batch.setQualityScore(autoCommittedCount > 0 ? 100.0 : 0.0);
+        } else if (autoCommittedCount > 0) {
+            batch.setStatus(DataIngestionBatch.STATUS_PARTIAL);
+            batch.setQualityScore(100.0);
+        } else {
+            batch.setStatus(DataIngestionBatch.STATUS_FAILED);
+            batch.setQualityScore(0.0);
+        }
         batch.setFinishedAt(LocalDateTime.now());
         DataIngestionBatch savedBatch = batchRepository.save(batch);
 
@@ -283,6 +238,78 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
 
         log.info("连接器同步完成: connectorId={}, total={}, committed={}, failed={}", id, bundles.size(), autoCommittedCount, failedCount);
         return DataIngestionBatchResponse.from(savedBatch);
+    }
+
+    private String processAndCommitSingleBundle(CommitClinicalBundleRequest bundle, DataSourceConnector connector, String batchNo) {
+        // 1. 确保患者基线档案存在
+        PatientProfile patient = null;
+        if (bundle.patientId() != null) {
+            patient = profileRepository.findById(bundle.patientId()).orElse(null);
+        }
+        if (patient == null && bundle.patientPseudoId() != null) {
+            patient = profileRepository.findByPatientPseudoId(bundle.patientPseudoId()).orElse(null);
+        }
+        if (patient == null) {
+            String pseudoId = bundle.patientPseudoId() != null ? bundle.patientPseudoId() : "P-CONN-" + System.currentTimeMillis();
+            patient = enrollmentService.createPatient(
+                    pseudoId,
+                    "同步接入患者-" + pseudoId,
+                    "M",
+                    LocalDate.of(1975, 5, 20),
+                    "138****0001",
+                    "{}"
+            );
+        }
+
+        // 2. 幂等持久化 raw_clinical_event（基于 sourceSystem + externalEventId）
+        String sourceSystem = connector.getSourceType();
+        String externalEventId = (bundle.encounter() != null && bundle.encounter().encounterNo() != null)
+                ? "ENC-" + bundle.encounter().encounterNo()
+                : (bundle.reports() != null && !bundle.reports().isEmpty()
+                        ? "RPT-" + bundle.reports().get(0).reportName() + "-" + patient.getId()
+                        : "EVT-" + patient.getId() + "-" + System.currentTimeMillis());
+
+        Optional<RawClinicalEvent> existingEvent = rawEventRepository.findBySourceSystemAndExternalEventId(sourceSystem, externalEventId);
+        RawClinicalEvent rawEvent;
+        if (existingEvent.isPresent()) {
+            rawEvent = existingEvent.get();
+        } else {
+            rawEvent = new RawClinicalEvent();
+            rawEvent.setSourceSystem(sourceSystem);
+            rawEvent.setExternalEventId(externalEventId);
+            rawEvent.setPatientRef(patient.getPatientNo());
+            rawEvent.setEventType(connector.getSourceType());
+            try {
+                rawEvent.setPayloadJson(OBJECT_MAPPER.writeValueAsString(Map.of(
+                        "patientPseudoId", patient.getPatientPseudoId(),
+                        "source", connector.getName(),
+                        "externalEventId", externalEventId
+                )));
+            } catch (Exception e) {
+                log.warn("序列化 raw_clinical_event payloadJson 异常: {}", e.getMessage(), e);
+                rawEvent.setPayloadJson("{}");
+            }
+            rawEvent.setRawText("连接器同步原始事件: " + connector.getName() + " [" + externalEventId + "]");
+            rawEvent.setProcessStatus(RawClinicalEvent.STATUS_PROCESSED);
+            rawEvent.setReceivedAt(LocalDateTime.now());
+            rawEvent = rawEventRepository.save(rawEvent);
+        }
+
+        // 3. 构建装配好 rawEventId、connectorId 与 batchNo 的全维临床数据包并原子落库
+        CommitClinicalBundleRequest bundleToCommit = attachMetadata(
+                bundle,
+                patient.getId(),
+                patient.getPatientPseudoId(),
+                rawEvent.getId(),
+                connector.getId(),
+                batchNo
+        );
+        dataCenterService.commitBundle(bundleToCommit);
+
+        if (bundle.encounter() != null && bundle.encounter().visitAt() != null) {
+            return bundle.encounter().visitAt();
+        }
+        return null;
     }
 
     @Override

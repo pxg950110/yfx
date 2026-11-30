@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yfx.clinical.entity.DataSourceConnector;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -45,8 +47,10 @@ public record DataSourceConnectorResponse(
         LocalDateTime createdAt
 ) {
 
+    private static final Logger log = LoggerFactory.getLogger(DataSourceConnectorResponse.class);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
     private static final String MASK = "******";
+    private static final String REDACTED_PLACEHOLDER = "[INVALID_CONFIG_REDACTED]";
     private static final Set<String> SENSITIVE_KEYS = Set.of("password", "token", "authorization", "apikey", "secret");
 
     /**
@@ -86,9 +90,11 @@ public record DataSourceConnectorResponse(
                 maskObjectNode((ObjectNode) root);
                 return OBJECT_MAPPER.writeValueAsString(root);
             }
-            return rawJson;
+            log.warn("configJson 不是合法 JSON Object 结构，执行安全遮盖");
+            return REDACTED_PLACEHOLDER;
         } catch (Exception e) {
-            return rawJson;
+            log.warn("解析或脱敏 configJson 失败，采用安全遮盖防泄漏: {}", e.getMessage(), e);
+            return REDACTED_PLACEHOLDER;
         }
     }
 

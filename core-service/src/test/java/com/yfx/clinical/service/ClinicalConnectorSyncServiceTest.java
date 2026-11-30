@@ -208,4 +208,69 @@ class ClinicalConnectorSyncServiceTest {
         List<DataIngestionBatchResponse> batches = connectorSyncService.listBatches();
         assertThat(batches).hasSizeGreaterThanOrEqualTo(2);
     }
+
+    @Test
+    @DisplayName("非合法 JSON 格式 configJson 脱敏必须 Fail-Closed 遮盖，防止凭据泄露")
+    void testMaskMalformedConfigJsonFailsClosed() {
+        CreateConnectorRequest req = new CreateConnectorRequest(
+                "TEST-MALFORMED-CONN",
+                DataSourceConnector.TYPE_LIS_API,
+                "mock://lis-api",
+                "{\"password\": \"secret123\", bad_json",
+                "0 */30 * * * *",
+                "updated_at",
+                null,
+                Boolean.TRUE
+        );
+        DataSourceConnectorResponse resp = connectorSyncService.createConnector(req);
+        assertThat(resp.configJson()).doesNotContain("secret123");
+        assertThat(resp.configJson()).isEqualTo("[INVALID_CONFIG_REDACTED]");
+    }
+
+    @Test
+    @DisplayName("事务隔离防冲突测试：单条数据包约束异常回滚不影响批次台账与成功记录，避免 UnexpectedRollbackException")
+    void testSyncConnectorRollbackIsolationOnPartialFailure() {
+        // mock://partial-his-view 会返回一条合法记录和一条 encounterNo 为 null 的违规记录（触发数据库非空约束）
+        CreateConnectorRequest req = new CreateConnectorRequest(
+                "TEST-PARTIAL-FAIL-CONN",
+                DataSourceConnector.TYPE_HIS_DB_VIEW,
+                "mock://partial-his-view"
+        );
+        DataSourceConnectorResponse conn = connectorSyncService.createConnector(req);
+
+        // 执行同步，验证不会抛出 UnexpectedRollbackException 且能成功记录 PARTIAL 状态批次台账
+        DataIngestionBatchResponse batch = connectorSyncService.syncConnector(conn.id());
+        assertThat(batch).isNotNull();
+        assertThat(batch.status()).isEqualTo(DataIngestionBatch.STATUS_PARTIAL);
+        assertThat(batch.autoCommitted()).isEqualTo(1);
+        assertThat(batch.failedRecords()).isEqualTo(1);
+        assertThat(batch.totalRecords()).isEqualTo(2);
+
+        // 验证连接器状态仍保持 IDLE，且累计处理数递增
+        DataSourceConnector updatedConn = connectorRepository.findById(conn.id()).orElseThrow();
+        assertThat(updatedConn.getStatus()).isEqualTo(DataSourceConnector.STATUS_IDLE);
+        assertThat(updatedConn.getTotalIngested()).isEqualTo(1L);
+    }
+
+    @Test
+    @DisplayName("事务隔离防冲突测试：全部数据包异常时正确记录 FAILED 批次与连接器 ERROR 状态，避免事务静默回滚")
+    void testSyncConnectorRollbackIsolationOnCompleteFailure() {
+        // mock://failing-his-view 返回全部违规数据包
+        CreateConnectorRequest req = new CreateConnectorRequest(
+                "TEST-COMPLETE-FAIL-CONN",
+                DataSourceConnector.TYPE_HIS_DB_VIEW,
+                "mock://failing-his-view"
+        );
+        DataSourceConnectorResponse conn = connectorSyncService.createConnector(req);
+
+        DataIngestionBatchResponse batch = connectorSyncService.syncConnector(conn.id());
+        assertThat(batch).isNotNull();
+        assertThat(batch.status()).isEqualTo(DataIngestionBatch.STATUS_FAILED);
+        assertThat(batch.autoCommitted()).isEqualTo(0);
+        assertThat(batch.failedRecords()).isEqualTo(1);
+
+        DataSourceConnector updatedConn = connectorRepository.findById(conn.id()).orElseThrow();
+        assertThat(updatedConn.getStatus()).isEqualTo(DataSourceConnector.STATUS_ERROR);
+        assertThat(updatedConn.getTotalIngested()).isEqualTo(0L);
+    }
 }
