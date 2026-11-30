@@ -23,3 +23,6 @@ spring:
 yfx:
   internal:
     service-token: ${YFX_INTERNAL_TOKEN:dev-internal-token-change-me}
+  datacenter:
+    scheduling-enabled: ${YFX_DATACENTER_SCHEDULING_ENABLED:false}
+    poll-interval-ms: ${YFX_DATACENTER_POLL_INTERVAL_MS:1800000}

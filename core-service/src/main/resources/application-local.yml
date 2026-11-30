@@ -19,3 +19,6 @@ spring:
 yfx:
   internal:
     service-token: dev-internal-token-change-me
+  datacenter:
+    scheduling-enabled: true
+    poll-interval-ms: 1800000

@@ -2,6 +2,8 @@ package com.yfx.clinical.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yfx.clinical.dto.CommitClinicalBundleRequest;
+import com.yfx.clinical.dto.CreateConnectorRequest;
+import com.yfx.clinical.dto.SyntheticFactoryRequest;
 import com.yfx.clinical.entity.PatientProfile;
 import com.yfx.clinical.service.DataCenterService;
 import com.yfx.clinical.service.PatientEnrollmentService;
@@ -22,6 +24,7 @@ import java.util.List;
 import static org.hamcrest.Matchers.greaterThanOrEqualTo;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -82,6 +85,70 @@ class DataCenterControllerTest {
         // 4. GET dossier for non-existent patient -> 404
         mockMvc.perform(get("/api/clinical/v1/patients/99999999/dossier"))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("测试数据中心连接器与批次台账端点")
+    void testDataCenterConnectorsAndBatchesEndpoints() throws Exception {
+        // 1. POST /api/clinical/v1/datacenter/connectors 创建连接器
+        CreateConnectorRequest createReq = new CreateConnectorRequest(
+                "API-TEST-CONN",
+                "HIS_DB_VIEW",
+                "mock://his-view"
+        );
+        String createJson = objectMapper.writeValueAsString(createReq);
+
+        String connRespJson = mockMvc.perform(post("/api/clinical/v1/datacenter/connectors")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").isNumber())
+                .andExpect(jsonPath("$.name").value("API-TEST-CONN"))
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andReturn().getResponse().getContentAsString();
+
+        Long connId = objectMapper.readTree(connRespJson).get("id").asLong();
+
+        // 2. GET /api/clinical/v1/datacenter/connectors 列表
+        mockMvc.perform(get("/api/clinical/v1/datacenter/connectors"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))));
+
+        // 3. POST /api/clinical/v1/datacenter/connectors/{id}/test 连通性测试
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+
+        // 4. POST /api/clinical/v1/datacenter/connectors/{id}/sync 触发同步
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/sync"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"))
+                .andExpect(jsonPath("$.batchNo").isString());
+
+        // 5. PATCH /api/clinical/v1/datacenter/connectors/{id}/toggle 切换状态
+        mockMvc.perform(patch("/api/clinical/v1/datacenter/connectors/" + connId + "/toggle"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+
+        // 6. GET /api/clinical/v1/datacenter/batches
+        mockMvc.perform(get("/api/clinical/v1/datacenter/batches"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))));
+    }
+
+    @Test
+    @DisplayName("测试 /datacenter/synthetic-factory 仿真数据工厂生成接口")
+    void testSyntheticFactoryEndpoint() throws Exception {
+        SyntheticFactoryRequest factoryReq = new SyntheticFactoryRequest(2, null, 30, true);
+        String reqJson = objectMapper.writeValueAsString(factoryReq);
+
+        mockMvc.perform(post("/api/clinical/v1/datacenter/synthetic-factory")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(reqJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.patientsCreated").value(2))
+                .andExpect(jsonPath("$.encountersCreated").value(greaterThanOrEqualTo(4)))
+                .andExpect(jsonPath("$.averageQualityScore").value(greaterThanOrEqualTo(95.0)));
     }
 
     @Test

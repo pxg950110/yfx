@@ -1,8 +1,16 @@
 package com.yfx.clinical.dto;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.yfx.clinical.entity.DataSourceConnector;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 临床数据源连接器响应数据传输对象。
@@ -37,8 +45,12 @@ public record DataSourceConnectorResponse(
         LocalDateTime createdAt
 ) {
 
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final String MASK = "******";
+    private static final Set<String> SENSITIVE_KEYS = Set.of("password", "token", "authorization", "apikey", "secret");
+
     /**
-     * 将连接器实体转换为响应 DTO。
+     * 将连接器实体转换为响应 DTO，并自动对 configJson 中的敏感凭据进行脱敏。
      *
      * @param connector 连接器实体
      * @return 连接器响应 DTO
@@ -52,7 +64,7 @@ public record DataSourceConnectorResponse(
                 connector.getName(),
                 connector.getSourceType(),
                 connector.getEndpointOrPath(),
-                connector.getConfigJson(),
+                maskConfigJson(connector.getConfigJson()),
                 connector.getCronExpr(),
                 connector.getWatermarkColumn(),
                 connector.getWatermarkValue(),
@@ -62,5 +74,46 @@ public record DataSourceConnectorResponse(
                 connector.getTotalIngested(),
                 connector.getCreatedAt()
         );
+    }
+
+    private static String maskConfigJson(String rawJson) {
+        if (rawJson == null || rawJson.isBlank() || "{}".equals(rawJson.trim())) {
+            return rawJson;
+        }
+        try {
+            JsonNode root = OBJECT_MAPPER.readTree(rawJson);
+            if (root.isObject()) {
+                maskObjectNode((ObjectNode) root);
+                return OBJECT_MAPPER.writeValueAsString(root);
+            }
+            return rawJson;
+        } catch (Exception e) {
+            return rawJson;
+        }
+    }
+
+    private static void maskObjectNode(ObjectNode objectNode) {
+        Iterator<Map.Entry<String, JsonNode>> fields = objectNode.fields();
+        List<String> keysToMask = new ArrayList<>();
+        while (fields.hasNext()) {
+            Map.Entry<String, JsonNode> entry = fields.next();
+            String key = entry.getKey();
+            String lowerKey = key.toLowerCase().replace("-", "").replace("_", "");
+            boolean isSensitive = false;
+            for (String sens : SENSITIVE_KEYS) {
+                if (lowerKey.contains(sens)) {
+                    isSensitive = true;
+                    break;
+                }
+            }
+            if (isSensitive) {
+                keysToMask.add(key);
+            } else if (entry.getValue().isObject()) {
+                maskObjectNode((ObjectNode) entry.getValue());
+            }
+        }
+        for (String k : keysToMask) {
+            objectNode.put(k, MASK);
+        }
     }
 }
