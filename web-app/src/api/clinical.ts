@@ -193,6 +193,170 @@ export interface ResearchCrfRecordResponse {
   updatedAt: string;
 }
 
+export interface DataCenterOverviewResponse {
+  totalPatients: number;
+  totalEncounters: number;
+  totalDiagnoses: number;
+  totalMedications: number;
+  totalReports: number;
+  totalDocuments: number;
+  averageQualityScore: number;
+  missingDomainCounts: Record<string, number>;
+}
+
+export interface PatientDataQualityResponse {
+  patientId: number;
+  patientPseudoId: string;
+  score: number;
+  baselineScore: number;
+  encounterScore: number;
+  diagnosisScore: number;
+  medicationScore: number;
+  reportScore: number;
+  metricScore: number;
+  missingDomains: string[];
+  evaluatedAt: string;
+}
+
+export interface ClinicalEncounterResponse {
+  id: number;
+  patientId: number;
+  encounterNo: string;
+  encounterType: string;
+  department: string;
+  attendingDoctor: string;
+  visitAt: string;
+  dischargeAt: string | null;
+  chiefComplaint: string | null;
+  rawEventId: number | null;
+}
+
+export interface PatientDiagnosisResponse {
+  id: number;
+  patientId: number;
+  encounterId: number | null;
+  icd10Code: string;
+  diseaseName: string;
+  diagnosisType: string;
+  diagnosedAt: string;
+  sourceStatus: string;
+  rawEventId: number | null;
+}
+
+export interface MedicationOrderResponse {
+  id: number;
+  patientId: number;
+  encounterId: number | null;
+  drugName: string;
+  genericName: string;
+  dosage: string;
+  frequency: string;
+  route: string;
+  startDate: string;
+  endDate: string | null;
+  status: string;
+  rawEventId: number | null;
+}
+
+export interface LabExamReportResponse {
+  id: number;
+  patientId: number;
+  encounterId: number | null;
+  reportType: string;
+  reportName: string;
+  summaryText: string | null;
+  itemsJson: string;
+  reportedAt: string;
+  abnormalFlag: boolean;
+  rawEventId: number | null;
+}
+
+export interface ClinicalDocumentResponse {
+  id: number;
+  patientId: number;
+  encounterId: number | null;
+  docType: string;
+  title: string;
+  contentText: string;
+  structuredJson: string;
+  authoredAt: string;
+  rawEventId: number | null;
+}
+
+export interface PatientDossierResponse {
+  patient: PatientProfileResponse;
+  quality: PatientDataQualityResponse;
+  encounters: ClinicalEncounterResponse[];
+  diagnoses: PatientDiagnosisResponse[];
+  medications: MedicationOrderResponse[];
+  labExamReports: LabExamReportResponse[];
+  clinicalDocuments: ClinicalDocumentResponse[];
+  metrics: MetricRecordResponse[];
+  interventionDrafts: InterventionDraftResponse[];
+}
+
+export interface DataSourceConnectorResponse {
+  id: number;
+  name: string;
+  sourceType: string;
+  endpointOrPath: string;
+  configJson: string;
+  cronExpr: string | null;
+  watermarkColumn: string | null;
+  watermarkValue: string | null;
+  enabled: boolean;
+  status: string;
+  lastSyncAt: string | null;
+  totalIngested: number;
+  createdAt: string;
+}
+
+export interface CreateConnectorRequest {
+  name: string;
+  sourceType: "HIS_DB_VIEW" | "LIS_API" | "FHIR_R4" | string;
+  endpointOrPath: string;
+  configJson?: string;
+  cronExpr?: string;
+  watermarkColumn?: string;
+  watermarkValue?: string;
+  enabled?: boolean;
+}
+
+export interface DataIngestionBatchResponse {
+  id: number;
+  connectorId: number | null;
+  batchNo: string;
+  sourceFormat: string;
+  totalRecords: number;
+  autoCommitted: number;
+  flaggedReview: number;
+  failedRecords: number;
+  qualityScore: number;
+  status: string;
+  errorMessage: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface SyntheticFactoryRequest {
+  patientCount: number;
+  diseaseMix?: string;
+  days?: number;
+  includeUnstructuredNotes?: boolean;
+}
+
+export interface SyntheticFactoryResponse {
+  patientsCreated: number;
+  encountersCreated: number;
+  diagnosesCreated: number;
+  medicationsCreated: number;
+  reportsCreated: number;
+  documentsCreated: number;
+  metricsCreated: number;
+  batchNo: string;
+  averageQualityScore: number;
+}
+
 export const clinicalApi = {
   listDiseases(): Promise<DiseaseTemplateResponse[]> {
     return http.get<DiseaseTemplateResponse[]>("/api/clinical/v1/diseases");
@@ -323,5 +487,45 @@ export const clinicalApi = {
       `/api/clinical/v1/research/projects/${projectId}/export`,
       { params: { actorId } }
     );
+  },
+
+  getDataCenterOverview(): Promise<DataCenterOverviewResponse> {
+    return http.get<DataCenterOverviewResponse>("/api/clinical/v1/datacenter/overview");
+  },
+
+  listDataQuality(): Promise<PatientDataQualityResponse[]> {
+    return http.get<PatientDataQualityResponse[]>("/api/clinical/v1/datacenter/quality");
+  },
+
+  getPatientDossier(patientId: number | string): Promise<PatientDossierResponse> {
+    return http.get<PatientDossierResponse>(`/api/clinical/v1/patients/${patientId}/dossier`);
+  },
+
+  listConnectors(): Promise<DataSourceConnectorResponse[]> {
+    return http.get<DataSourceConnectorResponse[]>("/api/clinical/v1/datacenter/connectors");
+  },
+
+  createConnector(payload: CreateConnectorRequest): Promise<DataSourceConnectorResponse> {
+    return http.post<DataSourceConnectorResponse>("/api/clinical/v1/datacenter/connectors", payload);
+  },
+
+  testConnector(id: number | string): Promise<Record<string, any>> {
+    return http.post<Record<string, any>>(`/api/clinical/v1/datacenter/connectors/${id}/test`);
+  },
+
+  syncConnector(id: number | string): Promise<DataIngestionBatchResponse> {
+    return http.post<DataIngestionBatchResponse>(`/api/clinical/v1/datacenter/connectors/${id}/sync`);
+  },
+
+  toggleConnector(id: number | string): Promise<DataSourceConnectorResponse> {
+    return http.patch<DataSourceConnectorResponse>(`/api/clinical/v1/datacenter/connectors/${id}/toggle`);
+  },
+
+  listBatches(): Promise<DataIngestionBatchResponse[]> {
+    return http.get<DataIngestionBatchResponse[]>("/api/clinical/v1/datacenter/batches");
+  },
+
+  generateSyntheticData(payload: SyntheticFactoryRequest): Promise<SyntheticFactoryResponse> {
+    return http.post<SyntheticFactoryResponse>("/api/clinical/v1/datacenter/synthetic-factory", payload);
   },
 };

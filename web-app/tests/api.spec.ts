@@ -186,6 +186,42 @@ describe("Typed API clients & SSE parser", () => {
     await clinicalApi.listPatientEnrollments(1);
     expect(fetchMock.mock.calls[17][0]).toBe("/api/clinical/v1/patients/1/enrollments");
 
+    await clinicalApi.getDataCenterOverview();
+    expect(fetchMock.mock.calls[18][0]).toBe("/api/clinical/v1/datacenter/overview");
+
+    await clinicalApi.listDataQuality();
+    expect(fetchMock.mock.calls[19][0]).toBe("/api/clinical/v1/datacenter/quality");
+
+    await clinicalApi.getPatientDossier(1);
+    expect(fetchMock.mock.calls[20][0]).toBe("/api/clinical/v1/patients/1/dossier");
+
+    await clinicalApi.listConnectors();
+    expect(fetchMock.mock.calls[21][0]).toBe("/api/clinical/v1/datacenter/connectors");
+
+    await clinicalApi.createConnector({
+      name: "HIS-1",
+      sourceType: "HIS_DB_VIEW",
+      endpointOrPath: "jdbc:postgresql://localhost:5432/his",
+    });
+    expect(fetchMock.mock.calls[22][0]).toBe("/api/clinical/v1/datacenter/connectors");
+    expect(fetchMock.mock.calls[22][1].method).toBe("POST");
+
+    await clinicalApi.testConnector(5);
+    expect(fetchMock.mock.calls[23][0]).toBe("/api/clinical/v1/datacenter/connectors/5/test");
+
+    await clinicalApi.syncConnector(5);
+    expect(fetchMock.mock.calls[24][0]).toBe("/api/clinical/v1/datacenter/connectors/5/sync");
+
+    await clinicalApi.toggleConnector(5);
+    expect(fetchMock.mock.calls[25][0]).toBe("/api/clinical/v1/datacenter/connectors/5/toggle");
+    expect(fetchMock.mock.calls[25][1].method).toBe("PATCH");
+
+    await clinicalApi.listBatches();
+    expect(fetchMock.mock.calls[26][0]).toBe("/api/clinical/v1/datacenter/batches");
+
+    await clinicalApi.generateSyntheticData({ patientCount: 5 });
+    expect(fetchMock.mock.calls[27][0]).toBe("/api/clinical/v1/datacenter/synthetic-factory");
+
     vi.unstubAllGlobals();
   });
 
@@ -244,6 +280,17 @@ describe("Typed API clients & SSE parser", () => {
       numeric_cols: ["fpg"],
     });
     expect(fetchMock.mock.calls[10][0]).toBe("/api/ai/v1/research/stats");
+
+    await aiApi.extractPreview({ raw_text: "糖尿病病历", disease_code: "T2DM" });
+    expect(fetchMock.mock.calls[11][0]).toBe("/api/ai/v1/datacenter/extract-preview");
+
+    await aiApi.commitExtracted({ disease_code: "T2DM", raw_text: "糖尿病病历" });
+    expect(fetchMock.mock.calls[12][0]).toBe("/api/ai/v1/datacenter/commit-extracted");
+
+    const form = new FormData();
+    form.append("disease_code", "T2DM");
+    await aiApi.importBatch(form);
+    expect(fetchMock.mock.calls[13][0]).toBe("/api/ai/v1/datacenter/import-batch");
 
     vi.unstubAllGlobals();
   });

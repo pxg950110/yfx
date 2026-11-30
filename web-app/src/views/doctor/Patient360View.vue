@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, getCurrentInstance } from "vue";
+import { ref, computed, onMounted, getCurrentInstance, watch } from "vue";
 import { useRoute } from "vue-router";
 import { ElMessage } from "element-plus";
 import {
@@ -16,6 +16,12 @@ import {
   type MetricRecordResponse,
   type PatientEnrollmentResponse,
   type DiseaseTemplateResponse,
+  type PatientDataQualityResponse,
+  type ClinicalEncounterResponse,
+  type PatientDiagnosisResponse,
+  type MedicationOrderResponse,
+  type LabExamReportResponse,
+  type ClinicalDocumentResponse,
 } from "@/api/clinical";
 import { useAuthStore } from "@/stores/auth";
 import MetricTrendChart, { type TrendRecord } from "@/components/MetricTrendChart.vue";
@@ -39,14 +45,86 @@ const enrollments = ref<PatientEnrollmentResponse[]>([]);
 const diseases = ref<DiseaseTemplateResponse[]>([]);
 const copilotVisible = ref(false);
 
-// Metric trend records (default mock / loaded records for demonstration)
-const metricRecords = ref<TrendRecord[]>([
+// Full clinical dossier state
+const dossierQuality = ref<PatientDataQualityResponse | null>(null);
+const encounters = ref<ClinicalEncounterResponse[]>([]);
+const diagnoses = ref<PatientDiagnosisResponse[]>([]);
+const medications = ref<MedicationOrderResponse[]>([]);
+const labExamReports = ref<LabExamReportResponse[]>([]);
+const clinicalDocuments = ref<ClinicalDocumentResponse[]>([]);
+const activeDossierTab = ref("quality");
+
+// Multi-metric state
+const allMetrics = ref<TrendRecord[]>([
   { measuredAt: "2026-01-01 08:00", valueNum: 7.4, unit: "mmol/L", metricCode: "fbg" },
   { measuredAt: "2026-01-02 08:15", valueNum: 6.8, unit: "mmol/L", metricCode: "fbg" },
   { measuredAt: "2026-01-03 07:50", valueNum: 8.1, unit: "mmol/L", metricCode: "fbg" },
   { measuredAt: "2026-01-04 08:10", valueNum: 6.2, unit: "mmol/L", metricCode: "fbg" },
   { measuredAt: "2026-01-05 08:05", valueNum: 5.9, unit: "mmol/L", metricCode: "fbg" },
 ]);
+
+const activeMetricCode = ref("fbg");
+
+const METRIC_DEFAULTS: Record<
+  string,
+  { name: string; unit: string; normalMin: number | null; normalMax: number | null }
+> = {
+  fasting_glucose: { name: "空腹血糖 (FBG)", unit: "mmol/L", normalMin: 3.9, normalMax: 6.1 },
+  fbg: { name: "空腹血糖 (FBG)", unit: "mmol/L", normalMin: 3.9, normalMax: 6.1 },
+  pbg: { name: "餐后血糖 (PBG)", unit: "mmol/L", normalMin: 4.4, normalMax: 7.8 },
+  hba1c: { name: "糖化血红蛋白 (HbA1c)", unit: "%", normalMin: 4.0, normalMax: 6.0 },
+  sbp: { name: "收缩压 (SBP)", unit: "mmHg", normalMin: 90, normalMax: 139 },
+  dbp: { name: "舒张压 (DBP)", unit: "mmHg", normalMin: 60, normalMax: 89 },
+  heart_rate: { name: "静息心率 (HR)", unit: "bpm", normalMin: 60, normalMax: 100 },
+  egfr: { name: "肾小球滤过率 (eGFR)", unit: "mL/min/1.73m²", normalMin: 90, normalMax: 130 },
+  uacr: { name: "尿白蛋白肌酐比 (UACR)", unit: "mg/g", normalMin: 0, normalMax: 30 },
+};
+
+const availableMetricCodes = computed(() => {
+  const codes = new Set<string>();
+  for (const m of allMetrics.value) {
+    if (m.metricCode) {
+      codes.add(m.metricCode);
+    }
+  }
+  if (codes.size === 0) {
+    codes.add("fbg");
+  }
+  return Array.from(codes);
+});
+
+watch(
+  availableMetricCodes,
+  (newCodes) => {
+    if (newCodes.length > 0 && !newCodes.includes(activeMetricCode.value)) {
+      activeMetricCode.value = newCodes[0];
+    }
+  },
+  { immediate: true }
+);
+
+const currentMetricRecords = computed(() => {
+  const code = activeMetricCode.value.toLowerCase();
+  const matched = allMetrics.value.filter(
+    (m) => (m.metricCode || "").toLowerCase() === code
+  );
+  return matched.length > 0 ? matched : allMetrics.value;
+});
+
+const currentMetricConfig = computed(() => {
+  const code = activeMetricCode.value.toLowerCase();
+  const found = METRIC_DEFAULTS[code];
+  if (found) {
+    return found;
+  }
+  const first = currentMetricRecords.value[0];
+  return {
+    name: activeMetricCode.value.toUpperCase(),
+    unit: first?.unit || "",
+    normalMin: null,
+    normalMax: null,
+  };
+});
 
 // Direct metric input state
 const newMetricValue = ref<number | "">("");
@@ -64,7 +142,9 @@ const baselineData = computed(() => {
 
 const activeDiseaseCode = computed(() => {
   if (enrollments.value.length > 0) {
-    const active = enrollments.value.find((e) => e.screeningStatus === "ACTIVE") || enrollments.value[0];
+    const active =
+      enrollments.value.find((e) => e.screeningStatus === "ACTIVE") ||
+      enrollments.value[0];
     const d = diseases.value.find((dis) => dis.id === active.diseaseId);
     if (d) return d.code;
   }
@@ -76,10 +156,20 @@ function resolveDiseaseCode(metricCode: string): string {
   if (code === "sbp" || code === "dbp" || code === "heart_rate") {
     return "HTN";
   }
-  if (code.includes("glucose") || code === "fbg" || code === "pbg" || code === "hba1c") {
+  if (
+    code.includes("glucose") ||
+    code === "fbg" ||
+    code === "pbg" ||
+    code === "hba1c"
+  ) {
     return "T2DM";
   }
-  if (code === "egfr" || code === "uacr" || code.includes("egfr") || code.includes("uacr")) {
+  if (
+    code === "egfr" ||
+    code === "uacr" ||
+    code.includes("egfr") ||
+    code.includes("uacr")
+  ) {
     return "CKD";
   }
   return activeDiseaseCode.value || "T2DM";
@@ -94,33 +184,73 @@ async function loadPatientData() {
 
   try {
     const idNum = parseInt(patientId.value, 10);
-    const [patientList, draftList, metricList, enrollmentList, diseaseList] = await Promise.all([
-      clinicalApi.listPatients(),
-      clinicalApi.listInterventions(idNum, "DOCTOR", auth.actorId || "DOC-1"),
-      clinicalApi.listPatientMetrics(idNum).catch(() => [] as MetricRecordResponse[]),
-      clinicalApi.listPatientEnrollments(idNum).catch(() => [] as PatientEnrollmentResponse[]),
-      clinicalApi.listDiseases().catch(() => [] as DiseaseTemplateResponse[]),
-    ]);
+    let dossierLoaded = false;
 
-    const foundPatient = patientList.find((p) => p.id === idNum) ?? null;
-    if (!foundPatient) {
-      errorMessage.value = "未找到对应患者档案";
-      patient.value = null;
-    } else {
-      patient.value = foundPatient;
+    if (typeof clinicalApi.getPatientDossier === "function") {
+      try {
+        const dossier = await clinicalApi.getPatientDossier(idNum);
+        if (dossier && dossier.patient) {
+          patient.value = dossier.patient;
+          dossierQuality.value = dossier.quality || null;
+          encounters.value = dossier.encounters || [];
+          diagnoses.value = dossier.diagnoses || [];
+          medications.value = dossier.medications || [];
+          labExamReports.value = dossier.labExamReports || [];
+          clinicalDocuments.value = dossier.clinicalDocuments || [];
+          interventions.value = dossier.interventionDrafts || [];
+          if (dossier.metrics && dossier.metrics.length > 0) {
+            allMetrics.value = dossier.metrics.map((m) => ({
+              measuredAt: m.measuredAt,
+              valueNum: m.valueNum,
+              unit: m.unit,
+              metricCode: m.metricCode,
+            }));
+            if (allMetrics.value.length > 0) {
+              activeMetricCode.value = allMetrics.value[0].metricCode || "fbg";
+            }
+          }
+          dossierLoaded = true;
+        }
+      } catch {
+        // Fallback to legacy endpoints if getPatientDossier is not mocked or fails
+      }
     }
 
-    interventions.value = draftList || [];
-    enrollments.value = enrollmentList || [];
-    diseases.value = diseaseList || [];
+    if (!dossierLoaded) {
+      const [patientList, draftList, metricList, enrollmentList, diseaseList] =
+        await Promise.all([
+          clinicalApi.listPatients(),
+          clinicalApi.listInterventions(idNum, "DOCTOR", auth.actorId || "DOC-1"),
+          clinicalApi.listPatientMetrics(idNum).catch(() => [] as MetricRecordResponse[]),
+          clinicalApi.listPatientEnrollments(idNum).catch(
+            () => [] as PatientEnrollmentResponse[]
+          ),
+          clinicalApi.listDiseases().catch(() => [] as DiseaseTemplateResponse[]),
+        ]);
 
-    if (metricList && metricList.length > 0) {
-      metricRecords.value = metricList.map((m) => ({
-        measuredAt: m.measuredAt,
-        valueNum: m.valueNum,
-        unit: m.unit,
-        metricCode: m.metricCode,
-      }));
+      const foundPatient = patientList.find((p) => p.id === idNum) ?? null;
+      if (!foundPatient) {
+        errorMessage.value = "未找到对应患者档案";
+        patient.value = null;
+      } else {
+        patient.value = foundPatient;
+      }
+
+      interventions.value = draftList || [];
+      enrollments.value = enrollmentList || [];
+      diseases.value = diseaseList || [];
+
+      if (metricList && metricList.length > 0) {
+        allMetrics.value = metricList.map((m) => ({
+          measuredAt: m.measuredAt,
+          valueNum: m.valueNum,
+          unit: m.unit,
+          metricCode: m.metricCode,
+        }));
+        if (allMetrics.value.length > 0) {
+          activeMetricCode.value = allMetrics.value[0].metricCode || "fbg";
+        }
+      }
     }
   } catch (err: any) {
     errorMessage.value = err.message || "加载患者 360 视图失败";
@@ -136,7 +266,6 @@ async function handleReviewIntervention(draftId: number, approved: boolean) {
       doctorId: auth.actorId || "DOC-1",
       approved,
     });
-    // Update local state
     const index = interventions.value.findIndex((d) => d.id === draftId);
     if (index !== -1) {
       interventions.value[index] = { ...interventions.value[index], status: res.status };
@@ -161,12 +290,13 @@ async function handleAddMetric() {
       unit: newMetricUnit.value,
       measuredAt: now,
     });
-    metricRecords.value.push({
+    allMetrics.value.push({
       measuredAt: now,
       valueNum: num,
       unit: newMetricUnit.value,
       metricCode: newMetricCode.value,
     });
+    activeMetricCode.value = newMetricCode.value;
     newMetricValue.value = "";
     ElMessage.success("指标录入成功");
   } catch (err: any) {
@@ -278,15 +408,30 @@ onMounted(() => {
 
         <!-- Grid: Left Charts & Right Interventions -->
         <div class="layout-grid">
-          <!-- Left: Metric Trend Chart & Quick Record -->
+          <!-- Left: Multi-Metric Trend Chart & Quick Record -->
           <div class="left-column">
-            <!-- Metric Trend Chart Component -->
+            <!-- Metric Selector Tabs -->
+            <div class="metric-tabs-bar">
+              <el-radio-group v-model="activeMetricCode" size="small">
+                <el-radio-button
+                  v-for="code in availableMetricCodes"
+                  :key="code"
+                  :value="code"
+                  :label="code"
+                  :data-testid="'metric-tab-' + code"
+                >
+                  {{ METRIC_DEFAULTS[code.toLowerCase()]?.name || code }}
+                </el-radio-button>
+              </el-radio-group>
+            </div>
+
+            <!-- Dynamic Metric Trend Chart Component -->
             <MetricTrendChart
-              :records="metricRecords"
-              :normal-min="3.9"
-              :normal-max="6.1"
-              metric-name="空腹血糖监测趋势 (FBG)"
-              unit="mmol/L"
+              :records="currentMetricRecords"
+              :normal-min="currentMetricConfig.normalMin"
+              :normal-max="currentMetricConfig.normalMax"
+              :metric-name="currentMetricConfig.name"
+              :unit="currentMetricConfig.unit"
             />
 
             <!-- Quick Metric Recording -->
@@ -410,6 +555,179 @@ onMounted(() => {
             </el-card>
           </div>
         </div>
+
+        <!-- Full-Domain Clinical Dossier Tabs -->
+        <el-card class="dossier-card" shadow="never">
+          <template #header>
+            <div class="dossier-card-header">
+              <h3 class="card-title">全维临床档案数据 (Full Clinical Dossier)</h3>
+              <el-tag size="small" type="primary" effect="plain">多源数据融合视图</el-tag>
+            </div>
+          </template>
+
+          <el-tabs v-model="activeDossierTab" class="dossier-tabs">
+            <!-- Quality Tab -->
+            <el-tab-pane label="数据质量完整度" name="quality">
+              <div v-if="dossierQuality" class="quality-pane">
+                <div class="quality-score-box">
+                  <div class="score-main">
+                    <span class="score-num">{{ dossierQuality.score.toFixed(1) }}</span>
+                    <span class="score-sub">数据质量综合得分</span>
+                  </div>
+                  <el-progress
+                    :percentage="Math.round(dossierQuality.score)"
+                    :status="dossierQuality.score >= 80 ? 'success' : dossierQuality.score >= 60 ? 'warning' : 'exception'"
+                    :stroke-width="12"
+                    style="width: 200px;"
+                  />
+                </div>
+
+                <div class="quality-dimensions-grid">
+                  <div class="dim-card">
+                    <span class="dim-title">患者基线分</span>
+                    <span class="dim-score">{{ dossierQuality.baselineScore }}</span>
+                  </div>
+                  <div class="dim-card">
+                    <span class="dim-title">就诊记录分</span>
+                    <span class="dim-score">{{ dossierQuality.encounterScore }}</span>
+                  </div>
+                  <div class="dim-card">
+                    <span class="dim-title">诊断记录分</span>
+                    <span class="dim-score">{{ dossierQuality.diagnosisScore }}</span>
+                  </div>
+                  <div class="dim-card">
+                    <span class="dim-title">用药医嘱分</span>
+                    <span class="dim-score">{{ dossierQuality.medicationScore }}</span>
+                  </div>
+                  <div class="dim-card">
+                    <span class="dim-title">检验检查分</span>
+                    <span class="dim-score">{{ dossierQuality.reportScore }}</span>
+                  </div>
+                  <div class="dim-card">
+                    <span class="dim-title">监测指标分</span>
+                    <span class="dim-score">{{ dossierQuality.metricScore }}</span>
+                  </div>
+                </div>
+
+                <div v-if="dossierQuality.missingDomains && dossierQuality.missingDomains.length > 0" class="missing-alert-box">
+                  <span class="alert-label">缺失临床域:</span>
+                  <el-tag
+                    v-for="domain in dossierQuality.missingDomains"
+                    :key="domain"
+                    type="danger"
+                    size="small"
+                    style="margin-right: 6px;"
+                  >
+                    {{ domain }}
+                  </el-tag>
+                </div>
+              </div>
+              <div v-else class="empty-tab-text">暂无数据质量评级记录</div>
+            </el-tab-pane>
+
+            <!-- Encounters Tab -->
+            <el-tab-pane label="就诊记录" name="encounters">
+              <el-table :data="encounters" size="small" stripe style="width: 100%">
+                <el-table-column prop="encounterNo" label="就诊流水号" width="140" />
+                <el-table-column prop="encounterType" label="就诊类型" width="100">
+                  <template #default="{ row }">
+                    <el-tag size="small" effect="plain">{{ row.encounterType }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="department" label="科室" width="120" />
+                <el-table-column prop="attendingDoctor" label="接诊医生" width="110" />
+                <el-table-column prop="visitAt" label="就诊时间" width="160" />
+                <el-table-column prop="dischargeAt" label="出院时间" width="160">
+                  <template #default="{ row }">{{ row.dischargeAt || "-" }}</template>
+                </el-table-column>
+                <el-table-column prop="chiefComplaint" label="主诉" />
+              </el-table>
+              <div v-if="encounters.length === 0" class="empty-tab-text">暂无就诊记录</div>
+            </el-tab-pane>
+
+            <!-- Diagnoses Tab -->
+            <el-tab-pane label="ICD-10 诊断" name="diagnoses">
+              <el-table :data="diagnoses" size="small" stripe style="width: 100%">
+                <el-table-column prop="icd10Code" label="ICD-10编码" width="130">
+                  <template #default="{ row }">
+                    <el-tag type="info" size="small">{{ row.icd10Code }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="diseaseName" label="诊断疾病名称" width="220" />
+                <el-table-column prop="diagnosisType" label="诊断类别" width="110">
+                  <template #default="{ row }">
+                    <el-tag size="small" effect="plain">{{ row.diagnosisType }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="diagnosedAt" label="确诊时间" width="160" />
+                <el-table-column prop="sourceStatus" label="状态" width="110" />
+              </el-table>
+              <div v-if="diagnoses.length === 0" class="empty-tab-text">暂无诊断记录</div>
+            </el-tab-pane>
+
+            <!-- Medications Tab -->
+            <el-tab-pane label="用药医嘱" name="medications">
+              <el-table :data="medications" size="small" stripe style="width: 100%">
+                <el-table-column prop="drugName" label="商品名/医嘱名称" width="180" />
+                <el-table-column prop="genericName" label="通用名(标准化)" width="180">
+                  <template #default="{ row }">
+                    <el-tag size="small" type="success" effect="plain">{{ row.genericName }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="dosage" label="单次剂量" width="110" />
+                <el-table-column prop="frequency" label="频次" width="90" />
+                <el-table-column prop="route" label="给药途径" width="100" />
+                <el-table-column prop="startDate" label="起始时间" width="140" />
+                <el-table-column prop="status" label="状态" width="100">
+                  <template #default="{ row }">
+                    <el-tag :type="row.status === 'ACTIVE' ? 'success' : 'info'" size="small">
+                      {{ row.status }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div v-if="medications.length === 0" class="empty-tab-text">暂无用药医嘱记录</div>
+            </el-tab-pane>
+
+            <!-- Lab/Exam Reports Tab -->
+            <el-tab-pane label="检验检查报告" name="reports">
+              <el-table :data="labExamReports" size="small" stripe style="width: 100%">
+                <el-table-column prop="reportType" label="报告类别" width="100" />
+                <el-table-column prop="reportName" label="报告项目" width="200" />
+                <el-table-column prop="abnormalFlag" label="判定" width="90">
+                  <template #default="{ row }">
+                    <el-tag :type="row.abnormalFlag ? 'danger' : 'success'" size="small">
+                      {{ row.abnormalFlag ? "异常" : "正常" }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="reportedAt" label="报告时间" width="160" />
+                <el-table-column prop="summaryText" label="结果小结" />
+                <el-table-column prop="itemsJson" label="明细 JSON" width="220">
+                  <template #default="{ row }">
+                    <div class="json-cell">{{ row.itemsJson }}</div>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <div v-if="labExamReports.length === 0" class="empty-tab-text">暂无检验检查报告</div>
+            </el-tab-pane>
+
+            <!-- Clinical Documents Tab -->
+            <el-tab-pane label="病历文书" name="documents">
+              <el-table :data="clinicalDocuments" size="small" stripe style="width: 100%">
+                <el-table-column prop="docType" label="文书类型" width="150">
+                  <template #default="{ row }">
+                    <el-tag type="info" size="small">{{ row.docType }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="title" label="文书标题" width="220" />
+                <el-table-column prop="authoredAt" label="记录时间" width="160" />
+                <el-table-column prop="contentText" label="正文内容" />
+              </el-table>
+              <div v-if="clinicalDocuments.length === 0" class="empty-tab-text">暂无病历文书</div>
+            </el-tab-pane>
+          </el-tabs>
+        </el-card>
       </div>
     </div>
 
@@ -557,6 +875,12 @@ onMounted(() => {
   gap: 16px;
 }
 
+.metric-tabs-bar {
+  display: flex;
+  align-items: center;
+  padding-bottom: 4px;
+}
+
 .quick-metric-card {
   border-radius: var(--radius-md);
 }
@@ -664,5 +988,102 @@ onMounted(() => {
   margin-top: 6px;
   padding-top: 10px;
   border-top: 1px dashed var(--border);
+}
+
+/* Dossier Card */
+.dossier-card {
+  border-radius: var(--radius-md);
+}
+
+.dossier-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.quality-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 8px 0;
+}
+
+.quality-score-box {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 16px;
+  background: #f8fafc;
+  border-radius: var(--radius-sm);
+}
+
+.score-main {
+  display: flex;
+  flex-direction: column;
+}
+
+.score-num {
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.score-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.quality-dimensions-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 12px;
+}
+
+.dim-card {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dim-title {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.dim-score {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.missing-alert-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--danger);
+  padding: 8px 12px;
+  background: #fef2f2;
+  border-radius: var(--radius-sm);
+}
+
+.empty-tab-text {
+  padding: 24px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.json-cell {
+  font-family: monospace;
+  font-size: 11px;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

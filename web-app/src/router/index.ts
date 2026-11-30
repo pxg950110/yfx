@@ -15,6 +15,7 @@ export const routes: RouteRecordRaw[] = [
       { path: "knowledge", component: () => import("@/views/doctor/KnowledgeCenterView.vue") },
       { path: "research", component: () => import("@/views/doctor/ResearchWorkspaceView.vue") },
       { path: "config", component: () => import("@/views/doctor/DiseaseConfigView.vue") },
+      { path: "data-center", component: () => import("@/views/doctor/DataCenterView.vue") },
     ],
   },
   {

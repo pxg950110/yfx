@@ -140,6 +140,9 @@ export const http = {
   put<T = any>(url: string, body?: any, options?: RequestOptions): Promise<T> {
     return request<T>(url, { ...options, method: "PUT", body });
   },
+  patch<T = any>(url: string, body?: any, options?: RequestOptions): Promise<T> {
+    return request<T>(url, { ...options, method: "PATCH", body });
+  },
   delete<T = any>(url: string, options?: RequestOptions): Promise<T> {
     return request<T>(url, { ...options, method: "DELETE" });
   },

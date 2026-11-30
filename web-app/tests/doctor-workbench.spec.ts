@@ -20,6 +20,7 @@ describe("Doctor Workbench Suite", () => {
     vi.spyOn(clinicalApi, "listPatientMetrics").mockResolvedValue([]);
     vi.spyOn(clinicalApi, "listPatientEnrollments").mockResolvedValue([]);
     vi.spyOn(clinicalApi, "listDiseases").mockResolvedValue([]);
+    vi.spyOn(clinicalApi, "getPatientDossier").mockRejectedValue(new Error("no dossier"));
   });
 
   describe("DoctorQueueView", () => {
@@ -346,6 +347,166 @@ describe("Doctor Workbench Suite", () => {
       expect((wrapper.vm as any).resolveDiseaseCode("uacr")).toBe("CKD");
       expect((wrapper.vm as any).inferDiseaseCode("egfr")).toBe("CKD");
     });
+
+    it("loads full dossier via getPatientDossier, switches metric chart tabs, and renders full-domain dossier tabs", async () => {
+      vi.spyOn(clinicalApi, "getPatientDossier").mockResolvedValue({
+        patient: {
+          id: 1,
+          patientNo: "P001",
+          patientPseudoId: "PSEUDO-1",
+          name: "王建国",
+          gender: "M",
+          birthDate: "1958-05-12",
+          phoneMasked: "139****1234",
+          baselineJson: JSON.stringify({ height: 172, weight: 78 }),
+          createdAt: "2026-01-01T00:00:00Z",
+        },
+        quality: {
+          patientId: 1,
+          patientPseudoId: "PSEUDO-1",
+          score: 88.5,
+          baselineScore: 90.0,
+          encounterScore: 85.0,
+          diagnosisScore: 95.0,
+          medicationScore: 80.0,
+          reportScore: 90.0,
+          metricScore: 91.0,
+          missingDomains: [],
+          evaluatedAt: "2026-01-08T00:00:00Z",
+        },
+        encounters: [
+          {
+            id: 101,
+            patientId: 1,
+            encounterNo: "ENC-001",
+            encounterType: "OUTPATIENT",
+            department: "心内科",
+            attendingDoctor: "李医生",
+            visitAt: "2026-01-02 09:00:00",
+            dischargeAt: null,
+            chiefComplaint: "头晕血压升高3天",
+            rawEventId: 11,
+          },
+        ],
+        diagnoses: [
+          {
+            id: 201,
+            patientId: 1,
+            encounterId: 101,
+            icd10Code: "I10",
+            diseaseName: "原发性高血压",
+            diagnosisType: "MAIN",
+            diagnosedAt: "2026-01-02",
+            sourceStatus: "CONFIRMED",
+            rawEventId: 12,
+          },
+        ],
+        medications: [
+          {
+            id: 301,
+            patientId: 1,
+            encounterId: 101,
+            drugName: "络活喜",
+            genericName: "苯磺酸氨氯地平片",
+            dosage: "5mg",
+            frequency: "QD",
+            route: "口服",
+            startDate: "2026-01-02",
+            endDate: null,
+            status: "ACTIVE",
+            rawEventId: 13,
+          },
+        ],
+        labExamReports: [
+          {
+            id: 401,
+            patientId: 1,
+            encounterId: 101,
+            reportType: "LAB",
+            reportName: "生化全套",
+            summaryText: "肌酐轻度升高",
+            itemsJson: JSON.stringify([{ item: "Scr", value: 115, unit: "umol/L" }]),
+            reportedAt: "2026-01-02 11:30:00",
+            abnormalFlag: true,
+            rawEventId: 14,
+          },
+        ],
+        clinicalDocuments: [
+          {
+            id: 501,
+            patientId: 1,
+            encounterId: 101,
+            docType: "OUTPATIENT_NOTE",
+            title: "门诊病历记录",
+            contentText: "患者主诉头晕，既往高血压病史5年。",
+            structuredJson: "{}",
+            authoredAt: "2026-01-02 10:00:00",
+            rawEventId: 15,
+          },
+        ],
+        metrics: [
+          {
+            id: 601,
+            patientId: 1,
+            diseaseId: 2,
+            rawEventId: null,
+            metricCode: "sbp",
+            valueNum: 152,
+            unit: "mmHg",
+            contextTagsJson: "{}",
+            measuredAt: "2026-01-02 09:10",
+            source: "MANUAL",
+            processedBy: "DOCTOR",
+            dedupKey: "D-601",
+            createdAt: "2026-01-02T09:10:00Z",
+          },
+          {
+            id: 602,
+            patientId: 1,
+            diseaseId: 2,
+            rawEventId: null,
+            metricCode: "egfr",
+            valueNum: 75,
+            unit: "mL/min/1.73m²",
+            contextTagsJson: "{}",
+            measuredAt: "2026-01-02 11:40",
+            source: "MANUAL",
+            processedBy: "DOCTOR",
+            dedupKey: "D-602",
+            createdAt: "2026-01-02T11:40:00Z",
+          },
+        ],
+        interventionDrafts: [],
+      });
+
+      const router = createAppRouter(createMemoryHistory());
+      await router.push("/doctor/patients/1");
+      await router.isReady();
+
+      const wrapper = mount(Patient360View, {
+        global: {
+          plugins: [router],
+          stubs: {
+            CopilotDrawer: true,
+          },
+        },
+      });
+      await flushPromises();
+
+      expect(wrapper.text()).toContain("王建国");
+      expect(wrapper.text()).toContain("88.5");
+      expect(wrapper.text()).toContain("原发性高血压");
+      expect(wrapper.text()).toContain("苯磺酸氨氯地平片");
+      expect(wrapper.text()).toContain("生化全套");
+      expect(wrapper.text()).toContain("门诊病历记录");
+
+      const sbpTab = wrapper.find('[data-testid="metric-tab-sbp"]');
+      expect(sbpTab.exists()).toBe(true);
+      await sbpTab.trigger("click");
+      await flushPromises();
+
+      expect((wrapper.vm as any).activeMetricCode).toBe("sbp");
+    });
   });
 
   describe("MetricTrendChart", () => {
@@ -390,6 +551,30 @@ describe("Doctor Workbench Suite", () => {
       });
       expect(wrapperSingle.find("svg").exists()).toBe(true);
       expect(wrapperSingle.findAll("circle").length).toBe(1);
+    });
+
+    it("thins X-axis date labels to at most 10 ticks and hides dense value labels when points > 12", () => {
+      const records = Array.from({ length: 35 }, (_, i) => ({
+        measuredAt: `2026-01-${String(i + 1).padStart(2, "0")}`,
+        valueNum: 5.0 + (i % 5) * 0.4,
+        unit: "mmol/L",
+      }));
+      const wrapper = mount(MetricTrendChart, {
+        props: {
+          records,
+          normalMin: 3.9,
+          normalMax: 6.1,
+          metricName: "空腹血糖",
+          unit: "mmol/L",
+        },
+      });
+
+      const dateLabels = wrapper.findAll(".trend-points text.date-label");
+      expect(dateLabels.length).toBeGreaterThan(0);
+      expect(dateLabels.length).toBeLessThanOrEqual(10);
+
+      const valueLabels = wrapper.findAll(".trend-points text.value-label");
+      expect(valueLabels.length).toBeLessThanOrEqual(10);
     });
   });
 
@@ -551,6 +736,7 @@ describe("Doctor Workbench Suite", () => {
       expect(wrapper.find('a[href="/doctor/knowledge"]').exists()).toBe(true);
       expect(wrapper.find('a[href="/doctor/research"]').exists()).toBe(true);
       expect(wrapper.find('a[href="/doctor/config"]').exists()).toBe(true);
+      expect(wrapper.find('a[href="/doctor/data-center"]').exists()).toBe(true);
       expect(wrapper.find("#child-view").exists()).toBe(true);
 
       const logoutBtn = wrapper.find('[data-testid="logout-btn"]');

@@ -17,6 +17,7 @@ const currentPath = computed(() => {
 
 const navItems = [
   { path: "/doctor/queue", label: "患者队列与审核" },
+  { path: "/doctor/data-center", label: "AI 数据中心" },
   { path: "/doctor/knowledge", label: "专病知识中心" },
   { path: "/doctor/research", label: "科研工作空间" },
   { path: "/doctor/config", label: "病种指标配置" },

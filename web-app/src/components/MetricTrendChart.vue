@@ -123,6 +123,22 @@ const yTicks = computed(() => {
   });
 });
 
+const visibleDateIndices = computed(() => {
+  const total = points.value.length;
+  if (total <= 10) {
+    return new Set(Array.from({ length: total }, (_, i) => i));
+  }
+  const count = 8;
+  const set = new Set<number>();
+  for (let i = 0; i < count; i++) {
+    const idx = Math.round((i * (total - 1)) / (count - 1));
+    set.add(idx);
+  }
+  return set;
+});
+
+const showValueLabels = computed(() => points.value.length <= 12);
+
 function formatDate(dateStr: string): string {
   try {
     const d = new Date(dateStr);
@@ -226,6 +242,8 @@ function formatDate(dateStr: string): string {
             </circle>
             <!-- Date label for bottom -->
             <text
+              v-if="visibleDateIndices.has(index)"
+              class="date-label"
               :x="p.x"
               :y="height - 10"
               text-anchor="middle"
@@ -236,6 +254,8 @@ function formatDate(dateStr: string): string {
             </text>
             <!-- Value label above point -->
             <text
+              v-if="showValueLabels"
+              class="value-label"
               :x="p.x"
               :y="p.y - 8"
               text-anchor="middle"

@@ -202,6 +202,49 @@ export interface ResearchStatsRequest {
   group_col?: string;
 }
 
+export interface ExtractPreviewRequest {
+  raw_text: string;
+  disease_code?: string;
+  patient_id?: number | null;
+  patient_pseudo_id?: string | null;
+  raw_event_id?: number | null;
+}
+
+export interface ExtractPreviewResponse {
+  bundle: any;
+  confidence: number;
+  route_preview: "AUTO_COMMIT" | "FLAG_REVIEW" | string;
+}
+
+export interface CommitExtractedRequest {
+  disease_code?: string;
+  patient_id?: number | null;
+  patient_pseudo_id?: string | null;
+  raw_text?: string | null;
+  bundle?: any;
+  force_commit?: boolean;
+  raw_event_id?: number | null;
+  connector_id?: number | null;
+  batch_no?: string | null;
+}
+
+export interface CommitExtractedResponse {
+  route: string;
+  confidence: number;
+  bundle: any;
+  result: any;
+}
+
+export interface ImportBatchResponse {
+  batch_no: string;
+  source_format: string;
+  total_records: number;
+  auto_committed: number;
+  flagged_review: number;
+  failed_records: number;
+  items?: any[];
+}
+
 export const aiApi = {
   searchKnowledge(
     q: string,
@@ -337,5 +380,17 @@ export const aiApi = {
 
   computeResearchStats(payload: ResearchStatsRequest): Promise<any> {
     return http.post<any>("/api/ai/v1/research/stats", payload);
+  },
+
+  extractPreview(payload: ExtractPreviewRequest): Promise<ExtractPreviewResponse> {
+    return http.post<ExtractPreviewResponse>("/api/ai/v1/datacenter/extract-preview", payload);
+  },
+
+  commitExtracted(payload: CommitExtractedRequest): Promise<CommitExtractedResponse> {
+    return http.post<CommitExtractedResponse>("/api/ai/v1/datacenter/commit-extracted", payload);
+  },
+
+  importBatch(formData: FormData): Promise<ImportBatchResponse> {
+    return http.post<ImportBatchResponse>("/api/ai/v1/datacenter/import-batch", formData);
   },
 };
