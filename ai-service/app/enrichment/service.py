@@ -92,6 +92,29 @@ class CoreServiceBridge:
             resp.raise_for_status()
             return resp.json()
 
+    def commit_clinical_bundle(self, payload: dict) -> dict:
+        """向 Core 服务提交全维临床数据包原子落库。"""
+        with httpx.Client(timeout=15.0) as client:
+            resp = client.post(
+                f"{self._url}/internal/v1/datacenter/commit-bundle",
+                headers=self._headers(),
+                json=payload,
+            )
+            resp.raise_for_status()
+            return resp.json()
+
+    def get_patient_summary(self, pseudo_id: str) -> dict | None:
+        """从 Core 服务检索指定患者的脱敏摘要档案。"""
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.get(
+                f"{self._url}/internal/v1/patients/{pseudo_id}/summary",
+                headers=self._headers(),
+            )
+            if resp.status_code == 404:
+                return None
+            resp.raise_for_status()
+            return resp.json()
+
 
 class ClinicalEnrichmentService:
     """临床数据富集领域服务，执行置信度门禁（0.85）分流机制。"""

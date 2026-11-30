@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     embedding_dim: int = 384
     watch_folder_dir: str = "./watch_inbox"
     ncbi_api_key: str | None = None
+    enable_background_worker: bool = True
+    worker_poll_interval_sec: float = 0.5
 
     model_config = {"env_prefix": "YFX_AI_"}
 

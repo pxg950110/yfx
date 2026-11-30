@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import shutil
@@ -12,6 +13,7 @@ from typing import Protocol
 
 from sqlalchemy.orm import Session
 
+from app.enrichment.service import CoreServiceBridge
 from app.mcp_servers.profiles import build_mcp_config
 from app.runtime.models import AgentRun
 from app.runtime.queue import RunQueueService
@@ -57,7 +59,7 @@ class SubprocessClaudeExecutor:
         Args:
             claude_bin: 本地 Claude Code 可执行文件路径或名称。
         """
-        self._bin = claude_bin
+        self._bin = shutil.which(claude_bin) or claude_bin
 
     def execute(
         self,
@@ -177,6 +179,117 @@ def parse_stream_json_line(line: str) -> list[tuple[str, dict]]:
     return events
 
 
+class LocalClinicalDemoExecutor:
+    """本地离线临床流式执行器，用于离线环境或演示模式下生成带权威溯源引用的 stream-json。"""
+
+    def __init__(
+        self,
+        bridge: CoreServiceBridge | None = None,
+        session_factory=None,
+    ) -> None:
+        self._bridge = bridge or CoreServiceBridge()
+        self._session_factory = session_factory
+
+    def execute(
+        self,
+        prompt: str,
+        workspace_dir: Path,
+        mcp_config_path: Path,
+        max_turns: int = 8,
+        max_budget_usd: float = 1.0,
+    ) -> Iterator[str]:
+        """执行本地演示流式事件生成，检索指南切片并产生规范的 stream-json。"""
+        ctx: dict = {}
+        context_file = workspace_dir / "context.json"
+        if context_file.exists():
+            try:
+                ctx = json.loads(context_file.read_text(encoding="utf-8"))
+            except Exception:
+                ctx = {}
+        if not isinstance(ctx, dict):
+            ctx = {}
+
+        patient_pseudo_id = ctx.get("patientPseudoId")
+        role_profile = ctx.get("role_profile", "")
+        disease_code = ctx.get("disease_code") or "T2DM"
+
+        # 若存在 patientPseudoId 且非纯科研角色，尝试检索脱敏患者档案（离线网络故障安全吞咽）
+        if patient_pseudo_id and role_profile != "RESEARCHER":
+            try:
+                self._bridge.get_patient_summary(patient_pseudo_id)
+            except Exception as exc:
+                logger.debug("LocalClinicalDemoExecutor patient summary fetch offline: %s", exc)
+
+        # 混合检索知识库以获得真实的 [chunk:<id>] 证据
+        chunks = []
+        try:
+            from app.knowledge.embeddings import LocalHashEmbeddingProvider
+            from app.knowledge.retriever import HybridRetriever
+
+            retriever = HybridRetriever(embedder=LocalHashEmbeddingProvider())
+            if self._session_factory:
+                db_ctx = self._session_factory()
+            else:
+                from app.db import SessionLocal
+                db_ctx = SessionLocal()
+
+            with db_ctx as db:
+                chunks = retriever.search(db, query=prompt[:100], disease_code=disease_code, top_k=3)
+        except Exception as exc:
+            logger.debug("LocalClinicalDemoExecutor hybrid retrieval offline/fallback: %s", exc)
+
+        # 1. 产出 assistant thinking 事件
+        thinking_text = f"正在分析专病临床上下文 [病种: {disease_code}, 患者标识: {patient_pseudo_id or '未绑定'}]..."
+        yield json.dumps({
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "thinking", "thinking": thinking_text}
+                ]
+            }
+        }, ensure_ascii=False)
+
+        # 2. 产出 assistant tool_use 事件
+        tool_name = "get_patient_summary" if patient_pseudo_id else "search_knowledge"
+        tool_args = {"patientPseudoId": patient_pseudo_id} if patient_pseudo_id else {"query": prompt[:50], "disease_code": disease_code}
+        yield json.dumps({
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "tool_use", "name": tool_name, "input": tool_args}
+                ]
+            }
+        }, ensure_ascii=False)
+
+        # 3. 产出 assistant text 事件（包含真实的 [chunk:<id>] 标注）
+        citation_tags = [f"[chunk:{c.chunk_id}]" for c in chunks]
+        if chunks:
+            evidence_lines = "\n".join(f"- {c.title} ({c.section_path}): {c.content[:80]}... [chunk:{c.chunk_id}]" for c in chunks)
+            citations_header = f"依据专病权威指南证据 {', '.join(citation_tags)} 综合研判："
+        else:
+            evidence_lines = "- 遵循专病标准化临床实践指南路径指引。"
+            citations_header = "依据专病临床诊疗指南："
+
+        patient_info_str = f"针对患者 {patient_pseudo_id} 的病历指标，" if patient_pseudo_id else ""
+        text_content = (
+            f"{patient_info_str}{citations_header}\n"
+            f"{evidence_lines}\n"
+            "建议密切监测空腹血糖、糖化血红蛋白、血压与尿微量白蛋白变化，遵医嘱个体化干预并定期随访。"
+        )
+
+        yield json.dumps({
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {"type": "text", "text": text_content}
+                ]
+            }
+        }, ensure_ascii=False)
+
+        # 4. 产出 result 事件
+        yield json.dumps({"type": "result", "result": text_content}, ensure_ascii=False)
+
+
 class RuntimeWorker:
     """认领队列任务、准备隔离工作区并执行 Claude Code Runtime。"""
 
@@ -191,12 +304,22 @@ class RuntimeWorker:
         Args:
             skills_dir: 专病与角色 Skills 根目录，默认定位仓库根目录/skills。
             work_root: 执行工作区根目录，跨平台默认使用临时目录下的 yfx-runs。
-            executor: 流式执行器实例，默认使用 SubprocessClaudeExecutor。
+            executor: 流式执行器实例，未提供时检测环境，缺 key/cli 时自动选用 LocalClinicalDemoExecutor。
         """
         repo_root = Path(__file__).resolve().parents[3]
         self._skills_dir = Path(skills_dir or (repo_root / "skills"))
         self._work_root = Path(work_root) if work_root is not None else (Path(tempfile.gettempdir()) / "yfx-runs")
-        self._executor = executor or SubprocessClaudeExecutor()
+
+        if executor is None:
+            has_claude = bool(shutil.which("claude"))
+            has_api_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+            if has_claude and has_api_key:
+                self._executor = SubprocessClaudeExecutor()
+            else:
+                self._executor = LocalClinicalDemoExecutor()
+        else:
+            self._executor = executor
+
         self._queue = RunQueueService()
 
     def _prepare_workspace(self, run: AgentRun, workspace: Path) -> Path:

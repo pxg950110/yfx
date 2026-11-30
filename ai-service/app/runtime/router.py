@@ -4,12 +4,20 @@ import json
 import time
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
+import httpx
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.enrichment.batch_importer import MultimodalBatchImporter
+from app.enrichment.comprehensive import (
+    ComprehensiveClinicalBundle,
+    ComprehensiveClinicalExtractor,
+    ComprehensiveEnrichmentService,
+    RuleBasedClinicalExtractor,
+)
 from app.enrichment.service import (
     AnthropicEnrichmentExtractor,
     ClinicalEnrichmentService,
@@ -41,6 +49,26 @@ def get_core_bridge() -> CoreServiceBridge:
 def get_research_translator() -> CriteriaTranslator:
     """获取科研纳排规则翻译器依赖。"""
     return AnthropicCriteriaTranslator()
+
+
+def get_comprehensive_extractor() -> ComprehensiveClinicalExtractor:
+    """获取全维临床实体抽取器依赖。"""
+    return RuleBasedClinicalExtractor()
+
+
+def get_comprehensive_service(
+    extractor: ComprehensiveClinicalExtractor = Depends(get_comprehensive_extractor),
+    bridge: CoreServiceBridge = Depends(get_core_bridge),
+) -> ComprehensiveEnrichmentService:
+    """获取全维临床富集与门禁服务依赖。"""
+    return ComprehensiveEnrichmentService(extractor=extractor, bridge=bridge)
+
+
+def get_batch_importer(
+    service: ComprehensiveEnrichmentService = Depends(get_comprehensive_service),
+) -> MultimodalBatchImporter:
+    """获取多模态批量导入器依赖。"""
+    return MultimodalBatchImporter(service=service)
 
 
 class CreateRunRequest(BaseModel):
@@ -208,3 +236,122 @@ def translate_research_criteria(
 def compute_research_stats(req: ResearchStatsRequest):
     """执行科研基线表 (Table 1) 及生存分析等确定性统计推断。"""
     return run_deterministic_stats(req.rows, numeric_cols=req.numeric_cols, group_col=req.group_col)
+
+
+class ExtractPreviewRequest(BaseModel):
+    """数据中心抽取预览请求体。"""
+
+    raw_text: str
+    disease_code: str = "T2DM"
+    patient_id: int | None = None
+    patient_pseudo_id: str | None = None
+    raw_event_id: int | None = None
+
+
+class CommitExtractedRequest(BaseModel):
+    """数据中心提交抽取结果请求体。"""
+
+    disease_code: str = "T2DM"
+    patient_id: int | None = None
+    patient_pseudo_id: str | None = None
+    raw_text: str | None = None
+    bundle: dict | None = None
+    force_commit: bool = False
+    raw_event_id: int | None = None
+    connector_id: int | None = None
+    batch_no: str | None = None
+
+
+@agent_router.post("/datacenter/extract-preview")
+def extract_datacenter_preview(
+    req: ExtractPreviewRequest,
+    extractor: ComprehensiveClinicalExtractor = Depends(get_comprehensive_extractor),
+):
+    """根据非结构化临床文书执行全维抽取并生成置信度门禁预演 (AUTO_COMMIT vs FLAG_REVIEW)。"""
+    bundle = extractor.extract(raw_text=req.raw_text, disease_code=req.disease_code)
+    route_preview = "AUTO_COMMIT" if bundle.confidence >= ComprehensiveEnrichmentService.CONFIDENCE_THRESHOLD else "FLAG_REVIEW"
+    return {
+        "bundle": bundle.model_dump(),
+        "confidence": bundle.confidence,
+        "route_preview": route_preview,
+    }
+
+
+@agent_router.post("/datacenter/commit-extracted")
+def commit_datacenter_extracted(
+    req: CommitExtractedRequest,
+    extractor: ComprehensiveClinicalExtractor = Depends(get_comprehensive_extractor),
+    bridge: CoreServiceBridge = Depends(get_core_bridge),
+):
+    """将已抽取或传入的临床数据包提交至 Core 服务（按置信度门禁自动落库或标记审核）。"""
+    if not req.raw_text and not req.bundle:
+        raise HTTPException(status_code=400, detail="Either raw_text or bundle must be provided")
+
+    if req.bundle:
+        try:
+            parsed_bundle = ComprehensiveClinicalBundle.model_validate(req.bundle)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid bundle schema: {exc}")
+    else:
+        parsed_bundle = extractor.extract(raw_text=req.raw_text or "", disease_code=req.disease_code)
+
+    payload = parsed_bundle.to_commit_payload(
+        patient_id=req.patient_id,
+        patient_pseudo_id=req.patient_pseudo_id,
+        connector_id=req.connector_id,
+        batch_no=req.batch_no,
+        raw_event_id=req.raw_event_id,
+    )
+
+    try:
+        if parsed_bundle.confidence >= ComprehensiveEnrichmentService.CONFIDENCE_THRESHOLD or req.force_commit:
+            res = bridge.commit_clinical_bundle(payload)
+            return {
+                "route": "AUTO_COMMITTED",
+                "confidence": parsed_bundle.confidence,
+                "bundle": parsed_bundle.model_dump(),
+                "result": res,
+            }
+        else:
+            flag_payload = {
+                "rawEventId": req.raw_event_id,
+                "patientId": req.patient_id,
+                "diseaseCode": req.disease_code,
+                "proposedPayloadJson": json.dumps(payload, ensure_ascii=False),
+                "inferredTagsJson": json.dumps(parsed_bundle.normalized_terms, ensure_ascii=False),
+                "confidence": parsed_bundle.confidence,
+                "evidenceExcerpt": parsed_bundle.evidence_excerpt or (req.raw_text or "")[:200],
+            }
+            res = bridge.flag_for_review(flag_payload)
+            return {
+                "route": "FLAGGED_FOR_REVIEW",
+                "confidence": parsed_bundle.confidence,
+                "bundle": parsed_bundle.model_dump(),
+                "result": res,
+            }
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Core service communication error: {exc}")
+
+
+@agent_router.post("/datacenter/import-batch")
+async def import_datacenter_batch(
+    file: UploadFile = File(...),
+    disease_code: str = Form("T2DM"),
+    patient_id: int | None = Form(None),
+    importer: MultimodalBatchImporter = Depends(get_batch_importer),
+):
+    """多模态（CSV/JSON/PDF/TXT）批量文书上传、解析、实体抽取与自动入库分流接口。"""
+    data = await file.read()
+    try:
+        res = importer.parse_and_ingest(
+            filename=file.filename or "unknown.txt",
+            data=data,
+            disease_code=disease_code,
+            patient_id=patient_id,
+        )
+        return res
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Core service communication error: {exc}")
+
