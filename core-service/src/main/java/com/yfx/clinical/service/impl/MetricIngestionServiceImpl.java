@@ -177,9 +177,6 @@ public class MetricIngestionServiceImpl implements MetricIngestionService {
     public EnrichmentReviewItem flagForReview(Long rawEventId, Long patientId, String diseaseCode,
                                               String proposedPayloadJson, String inferredTagsJson,
                                               double confidence, String evidenceExcerpt) {
-        if (rawEventId == null) {
-            throw new IllegalArgumentException("rawEventId 不能为空");
-        }
         if (patientId == null) {
             throw new IllegalArgumentException("patientId 不能为空");
         }
@@ -198,10 +195,12 @@ public class MetricIngestionServiceImpl implements MetricIngestionService {
         item.setReviewStatus(EnrichmentReviewItem.STATUS_PENDING);
         item.setCreatedAt(LocalDateTime.now());
 
-        rawRepo.findById(rawEventId).ifPresent(r -> {
-            r.setProcessStatus(RawClinicalEvent.STATUS_NEEDS_REVIEW);
-            rawRepo.save(r);
-        });
+        if (rawEventId != null) {
+            rawRepo.findById(rawEventId).ifPresent(r -> {
+                r.setProcessStatus(RawClinicalEvent.STATUS_NEEDS_REVIEW);
+                rawRepo.save(r);
+            });
+        }
 
         return reviewRepo.save(item);
     }

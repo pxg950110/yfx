@@ -40,7 +40,7 @@ public class EnrichmentReviewItem {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "raw_event_id", nullable = false)
+    @Column(name = "raw_event_id")
     private Long rawEventId;
 
     @Column(name = "patient_id", nullable = false)
