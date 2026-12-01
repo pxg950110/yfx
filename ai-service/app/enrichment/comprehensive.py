@@ -3,12 +3,13 @@
 包含：
 1. ComprehensiveClinicalBundle 结构化临床数据包领域模型
 2. RuleBasedClinicalExtractor 基于中文临床医学规则与正则的高准确度抽取器
-3. AnthropicComprehensiveExtractor 官方 Anthropic SDK 结构化抽取器与安全拒答保护
+3. AnthropicComprehensiveExtractor 官方 Anthropic SDK 结构化抽取器与安全拒答保护（含降级到规则引擎的故障兜底）
 4. ComprehensiveEnrichmentService 置信度门禁（0.85）分流服务
 """
 
 from datetime import datetime
 import json
+import logging
 import re
 from typing import Protocol
 
@@ -17,6 +18,8 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.enrichment.service import CoreServiceBridge
+
+logger = logging.getLogger(__name__)
 
 
 def _to_iso_datetime(val: str | None) -> str:
@@ -532,38 +535,55 @@ class RuleBasedClinicalExtractor:
 
 
 class AnthropicComprehensiveExtractor:
-    """使用 Anthropic SDK 对复杂非结构化临床文本进行全维抽取与结构化转译。"""
+    """使用 Anthropic SDK 对复杂非结构化临床文本进行全维抽取与结构化转译。
+
+    调用失败（网络异常、SDK 错误、响应解析失败等）时自动降级为
+    RuleBasedClinicalExtractor 规则引擎抽取，保证抽取链路永不因 AI 通道故障而中断。
+    """
 
     def __init__(self, client: anthropic.Anthropic | None = None) -> None:
         self._client = client or anthropic.Anthropic()
+        self._fallback = RuleBasedClinicalExtractor()
 
     def extract(self, raw_text: str, disease_code: str = "T2DM") -> ComprehensiveClinicalBundle:
-        """调用 Anthropic API 抽取全维临床数据包，处理模型拒答安全场景。"""
-        resp = self._client.beta.messages.create(
-            model=settings.anthropic_model_primary,
-            max_tokens=4096,
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            thinking={"type": "adaptive"},
-            output_config={
-                "effort": "medium",
-                "format": {"type": "json_schema", "schema": ComprehensiveClinicalBundle.model_json_schema()},
-            },
-            messages=[{
-                "role": "user",
-                "content": (
-                    f"专病: {disease_code}\n原始病历文书:\n{raw_text}\n"
-                    "请完整提取就诊、ICD-10诊断、标准化用药（商品名归一至通用名）、检验指标、文书摘要与置信度(0.0-1.0)。"
-                ),
-            }],
-        )
+        """调用 Anthropic API 抽取全维临床数据包，处理模型拒答并兜底降级规则引擎。"""
+        try:
+            resp = self._client.beta.messages.create(
+                model=settings.anthropic_model_primary,
+                max_tokens=4096,
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+                thinking={"type": "adaptive"},
+                output_config={
+                    "effort": "medium",
+                    "format": {"type": "json_schema", "schema": ComprehensiveClinicalBundle.model_json_schema()},
+                },
+                messages=[{
+                    "role": "user",
+                    "content": (
+                        f"专病: {disease_code}\n原始病历文书:\n{raw_text}\n"
+                        "请完整提取就诊、ICD-10诊断、标准化用药（商品名归一至通用名）、检验指标、文书摘要与置信度(0.0-1.0)。"
+                    ),
+                }],
+            )
+        except anthropic.APIError as exc:
+            logger.error("Anthropic 抽取调用失败，降级为规则引擎抽取: %s", exc)
+            return self._fallback.extract(raw_text, disease_code)
+        except Exception as exc:
+            logger.error("Anthropic 抽取调用发生未预期异常，降级为规则引擎抽取: %s", exc)
+            return self._fallback.extract(raw_text, disease_code)
+
         if resp.stop_reason == "refusal":
             return ComprehensiveClinicalBundle(
                 confidence=0.0,
                 evidence_excerpt=raw_text[:200],
             )
-        text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text" or hasattr(b, "text"))
-        return ComprehensiveClinicalBundle.model_validate_json(text)
+        try:
+            text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text" or hasattr(b, "text"))
+            return ComprehensiveClinicalBundle.model_validate_json(text)
+        except Exception as exc:
+            logger.error("Anthropic 抽取响应解析失败，降级为规则引擎抽取: %s", exc)
+            return self._fallback.extract(raw_text, disease_code)
 
 
 class ComprehensiveEnrichmentService:
@@ -604,6 +624,12 @@ class ComprehensiveEnrichmentService:
                 "bundle": bundle,
                 "result": res,
             }
+
+        if patient_id is None:
+            raise ValueError(
+                "patient_id 为必填项：低置信度 (<0.85) 数据包需分流人工审核，"
+                "审核标记必须归属到具体患者，请先指定 patient_id 后重试"
+            )
 
         flag_payload = {
             "rawEventId": raw_event_id,

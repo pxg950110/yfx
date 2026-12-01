@@ -38,10 +38,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Transactional
 class DataCenterControllerTest {
 
-    private static final String HEADER_INTERNAL_TOKEN = "X-Internal-Service-Token";
     private static final String HEADER_ACTOR_ROLE = "X-Actor-Role";
     private static final String HEADER_ACTOR_ID = "X-Actor-Id";
-    private static final String VALID_TOKEN = "test-internal-token";
+    private static final String DOCTOR_ROLE = "DOCTOR";
+    private static final String DOCTOR_ID = "DOC-DC-01";
 
     @Autowired
     private MockMvc mockMvc;
@@ -63,18 +63,24 @@ class DataCenterControllerTest {
         );
 
         // 1. GET /api/clinical/v1/datacenter/overview -> 200
-        mockMvc.perform(get("/api/clinical/v1/datacenter/overview"))
+        mockMvc.perform(get("/api/clinical/v1/datacenter/overview")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalPatients", greaterThanOrEqualTo(1)))
                 .andExpect(jsonPath("$.averageQualityScore").isNumber());
 
         // 2. GET /api/clinical/v1/datacenter/quality -> 200
-        mockMvc.perform(get("/api/clinical/v1/datacenter/quality"))
+        mockMvc.perform(get("/api/clinical/v1/datacenter/quality")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$").isArray());
 
         // 3. GET /api/clinical/v1/patients/{patientId}/dossier -> 200
-        mockMvc.perform(get("/api/clinical/v1/patients/" + patient.getId() + "/dossier"))
+        mockMvc.perform(get("/api/clinical/v1/patients/" + patient.getId() + "/dossier")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.patient.id").value(patient.getId()))
                 .andExpect(jsonPath("$.quality.score").isNumber())
@@ -83,7 +89,9 @@ class DataCenterControllerTest {
                 .andExpect(jsonPath("$.medications").isArray());
 
         // 4. GET dossier for non-existent patient -> 404
-        mockMvc.perform(get("/api/clinical/v1/patients/99999999/dossier"))
+        mockMvc.perform(get("/api/clinical/v1/patients/99999999/dossier")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isNotFound());
     }
 
@@ -99,6 +107,8 @@ class DataCenterControllerTest {
         String createJson = objectMapper.writeValueAsString(createReq);
 
         String connRespJson = mockMvc.perform(post("/api/clinical/v1/datacenter/connectors")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createJson))
                 .andExpect(status().isOk())
@@ -110,28 +120,38 @@ class DataCenterControllerTest {
         Long connId = objectMapper.readTree(connRespJson).get("id").asLong();
 
         // 2. GET /api/clinical/v1/datacenter/connectors 列表
-        mockMvc.perform(get("/api/clinical/v1/datacenter/connectors"))
+        mockMvc.perform(get("/api/clinical/v1/datacenter/connectors")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))));
 
         // 3. POST /api/clinical/v1/datacenter/connectors/{id}/test 连通性测试
-        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/test"))
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/test")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("SUCCESS"));
 
         // 4. POST /api/clinical/v1/datacenter/connectors/{id}/sync 触发同步
-        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/sync"))
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/sync")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("COMPLETED"))
                 .andExpect(jsonPath("$.batchNo").isString());
 
         // 5. PATCH /api/clinical/v1/datacenter/connectors/{id}/toggle 切换状态
-        mockMvc.perform(patch("/api/clinical/v1/datacenter/connectors/" + connId + "/toggle"))
+        mockMvc.perform(patch("/api/clinical/v1/datacenter/connectors/" + connId + "/toggle")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false));
 
         // 6. GET /api/clinical/v1/datacenter/batches
-        mockMvc.perform(get("/api/clinical/v1/datacenter/batches"))
+        mockMvc.perform(get("/api/clinical/v1/datacenter/batches")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(greaterThanOrEqualTo(1))));
     }
@@ -143,12 +163,120 @@ class DataCenterControllerTest {
         String reqJson = objectMapper.writeValueAsString(factoryReq);
 
         mockMvc.perform(post("/api/clinical/v1/datacenter/synthetic-factory")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(reqJson))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.patientsCreated").value(2))
                 .andExpect(jsonPath("$.encountersCreated").value(greaterThanOrEqualTo(4)))
                 .andExpect(jsonPath("$.averageQualityScore").value(greaterThanOrEqualTo(95.0)));
+    }
+
+    @Test
+    @DisplayName("测试 /datacenter/** 全部端点角色安全门禁：缺失角色、PATIENT 与 RESEARCHER 返回 403，DOCTOR 与 SYSTEM 放行")
+    void testDataCenterRoleGatingRejectsUnauthorizedRoles() throws Exception {
+        // 1. 缺失角色 -> 403
+        mockMvc.perform(get("/api/clinical/v1/datacenter/overview"))
+                .andExpect(status().isForbidden());
+
+        // 2. PATIENT 角色访问概览 -> 403
+        mockMvc.perform(get("/api/clinical/v1/datacenter/overview")
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, "P-1"))
+                .andExpect(status().isForbidden());
+
+        // 3. RESEARCHER 角色访问质量大盘 -> 403
+        mockMvc.perform(get("/api/clinical/v1/datacenter/quality")
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-1"))
+                .andExpect(status().isForbidden());
+
+        // 4. 缺失角色创建连接器 -> 403
+        CreateConnectorRequest createReq = new CreateConnectorRequest(
+                "API-SEC-REJECT-CONN",
+                "HIS_DB_VIEW",
+                "mock://his-view"
+        );
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(createReq)))
+                .andExpect(status().isForbidden());
+
+        // 5. PATIENT 角色访问批次台账 -> 403
+        mockMvc.perform(get("/api/clinical/v1/datacenter/batches")
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, "P-1"))
+                .andExpect(status().isForbidden());
+
+        // 6. RESEARCHER 角色触发仿真工厂 -> 403
+        mockMvc.perform(post("/api/clinical/v1/datacenter/synthetic-factory")
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isForbidden());
+
+        // 7. PATIENT 角色访问患者全维档案 -> 403
+        mockMvc.perform(get("/api/clinical/v1/patients/1/dossier")
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, "P-1"))
+                .andExpect(status().isForbidden());
+
+        // 8. RESEARCHER 角色测试连接器 -> 403
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/1/test")
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-1"))
+                .andExpect(status().isForbidden());
+
+        // 9. RESEARCHER 角色同步连接器 -> 403
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/1/sync")
+                        .header(HEADER_ACTOR_ROLE, "RESEARCHER")
+                        .header(HEADER_ACTOR_ID, "RES-1"))
+                .andExpect(status().isForbidden());
+
+        // 10. PATIENT 角色切换连接器 -> 403
+        mockMvc.perform(patch("/api/clinical/v1/datacenter/connectors/1/toggle")
+                        .header(HEADER_ACTOR_ROLE, "PATIENT")
+                        .header(HEADER_ACTOR_ID, "P-1"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("测试 DOCTOR 与 SYSTEM 角色访问数据中心连接器写操作端点放行")
+    void testDataCenterDoctorAndSystemRolesAllowed() throws Exception {
+        CreateConnectorRequest createReq = new CreateConnectorRequest(
+                "API-SEC-ALLOW-CONN",
+                "HIS_DB_VIEW",
+                "mock://his-view"
+        );
+        String createJson = objectMapper.writeValueAsString(createReq);
+
+        // 1. DOCTOR 创建连接器 -> 200
+        String connRespJson = mockMvc.perform(post("/api/clinical/v1/datacenter/connectors")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createJson))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").isNumber())
+                .andReturn().getResponse().getContentAsString();
+
+        Long connId = objectMapper.readTree(connRespJson).get("id").asLong();
+
+        // 2. SYSTEM 角色连通性测试 -> 200
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/test")
+                        .header(HEADER_ACTOR_ROLE, "SYSTEM")
+                        .header(HEADER_ACTOR_ID, "SYS-AGENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("SUCCESS"));
+
+        // 3. SYSTEM 角色同步连接器 -> 200
+        mockMvc.perform(post("/api/clinical/v1/datacenter/connectors/" + connId + "/sync")
+                        .header(HEADER_ACTOR_ROLE, "SYSTEM")
+                        .header(HEADER_ACTOR_ID, "SYS-AGENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
     }
 
     @Test
@@ -186,6 +314,8 @@ class DataCenterControllerTest {
         );
 
         String bundleJson = objectMapper.writeValueAsString(bundle);
+        String HEADER_INTERNAL_TOKEN = "X-Internal-Service-Token";
+        String VALID_TOKEN = "test-internal-token";
 
         // 1. 无令牌 -> 401
         mockMvc.perform(post("/internal/v1/datacenter/commit-bundle")
@@ -245,7 +375,7 @@ class DataCenterControllerTest {
     }
 
     @Test
-    @DisplayName("测试扩展后的脱敏摘要接口返回全维数据域且不泄露 PII")
+    @DisplayName("测试扩展后的脱敏摘要接口返回全维数据域且不泄露 PII 与 AI 结构化 JSON")
     void testDeidentifiedSummaryContainsFullDomainWithoutPii() throws Exception {
         PatientProfile p = enrollmentService.createPatient(
                 "P-DCCONTROL-3", "赵脱敏", "F", LocalDate.of(1982, 6, 18), "13600003333", "{}"
@@ -280,7 +410,7 @@ class DataCenterControllerTest {
                 List.of(
                         new CommitClinicalBundleRequest.ClinicalDocumentRequest(
                                 "OUTPATIENT_NOTE", "心内门诊病历", "患者自觉胸闷，测血压偏高，近期伴睡眠质量下降，建议低盐低脂饮食配合规律服药。".repeat(10),
-                                "{}", LocalDateTime.of(2026, 11, 29, 10, 20), null
+                                "{\"sensitive\": \"structured-pii-payload\"}", LocalDateTime.of(2026, 11, 29, 10, 20), null
                         )
                 ),
                 List.of(),
@@ -291,9 +421,9 @@ class DataCenterControllerTest {
 
         // 调用脱敏摘要接口
         mockMvc.perform(get("/internal/v1/patients/" + p.getPatientPseudoId() + "/summary")
-                        .header(HEADER_INTERNAL_TOKEN, VALID_TOKEN)
-                        .header(HEADER_ACTOR_ROLE, "DOCTOR")
-                        .header(HEADER_ACTOR_ID, "DOC-01"))
+                        .header("X-Internal-Service-Token", "test-internal-token")
+                        .header(HEADER_ACTOR_ROLE, DOCTOR_ROLE)
+                        .header(HEADER_ACTOR_ID, DOCTOR_ID))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.patientPseudoId").value(p.getPatientPseudoId()))
                 .andExpect(jsonPath("$.name").doesNotExist())
@@ -309,6 +439,7 @@ class DataCenterControllerTest {
                 .andExpect(jsonPath("$.recentReports", hasSize(1)))
                 .andExpect(jsonPath("$.clinicalNoteSummaries", hasSize(1)))
                 .andExpect(jsonPath("$.clinicalNoteSummaries[0].contentText", org.hamcrest.Matchers.endsWith("...")))
+                .andExpect(jsonPath("$.clinicalNoteSummaries[0].structuredJson").doesNotExist())
                 .andExpect(jsonPath("$.dataQualityScore").isNumber());
     }
 }

@@ -176,6 +176,77 @@ def test_anthropic_comprehensive_extractor_normal_and_refusal():
     assert res_refusal.confidence == 0.0
 
 
+def test_anthropic_comprehensive_extractor_degrades_to_rules_on_api_error():
+    """AI 通道故障时抽取器必须降级为规则引擎返回可解析数据包，而非让异常向上传播。"""
+    import anthropic as anthropic_module
+
+    # 1) SDK 抛出 anthropic.APIError -> 降级规则引擎
+    failing_client = MagicMock()
+    failing_client.beta.messages.create.side_effect = anthropic_module.APIError(
+        request=MagicMock(), body=None, message="overloaded"
+    )
+    extractor = AnthropicComprehensiveExtractor(client=failing_client)
+    res = extractor.extract(CHINESE_DISCHARGE_SUMMARY, disease_code="T2DM")
+
+    assert isinstance(res, ComprehensiveClinicalBundle)
+    assert res.confidence >= 0.85
+    assert res.encounter is not None
+    assert res.encounter["encounterNo"] == "ZY2026112901"
+    assert len(res.diagnoses) >= 3
+
+    # 2) 通用 Exception（网络断连等） -> 降级规则引擎
+    generic_client = MagicMock()
+    generic_client.beta.messages.create.side_effect = ConnectionError("network unreachable")
+    extractor_generic = AnthropicComprehensiveExtractor(client=generic_client)
+    res_generic = extractor_generic.extract(SPARSE_CLINICAL_NOTE, disease_code="T2DM")
+
+    assert isinstance(res_generic, ComprehensiveClinicalBundle)
+    assert res_generic.confidence < 0.85
+
+    # 3) 响应 JSON 解析失败 -> 降级规则引擎
+    bad_payload_client = MagicMock()
+    bad_msg = MagicMock()
+    bad_msg.stop_reason = "end_turn"
+    bad_block = MagicMock()
+    bad_block.type = "text"
+    bad_block.text = "not-valid-json{{"
+    bad_msg.content = [bad_block]
+    bad_payload_client.beta.messages.create.return_value = bad_msg
+    extractor_bad_payload = AnthropicComprehensiveExtractor(client=bad_payload_client)
+    res_bad = extractor_bad_payload.extract(CHINESE_DISCHARGE_SUMMARY, disease_code="T2DM")
+
+    assert isinstance(res_bad, ComprehensiveClinicalBundle)
+    assert res_bad.encounter is not None
+
+
+def test_comprehensive_enrichment_service_requires_patient_id_for_review_flagging():
+    """低置信度数据包且未提供 patient_id 时必须抛出清晰 ValueError（400 语义），不得静默路由到审核。"""
+    mock_bridge = MagicMock(spec=CoreServiceBridge)
+    service = ComprehensiveEnrichmentService(extractor=RuleBasedClinicalExtractor(), bridge=mock_bridge)
+
+    with pytest.raises(ValueError, match="patient_id"):
+        service.process_bundle(
+            raw_text=SPARSE_CLINICAL_NOTE,
+            disease_code="T2DM",
+            patient_id=None,
+            patient_pseudo_id="P-UNKNOWN",
+            raw_event_id=1004,
+        )
+    mock_bridge.flag_for_review.assert_not_called()
+
+    # 提供 patient_id 后同文本可正常分流审核
+    mock_bridge.flag_for_review.return_value = {"status": "FLAGGED", "reviewItemId": 90}
+    ok_res = service.process_bundle(
+        raw_text=SPARSE_CLINICAL_NOTE,
+        disease_code="T2DM",
+        patient_id=13,
+        patient_pseudo_id="P-13",
+        raw_event_id=1005,
+    )
+    assert ok_res["route"] == "FLAGGED_FOR_REVIEW"
+    mock_bridge.flag_for_review.assert_called_once()
+
+
 # ----------------------------------------------------------------------
 # 3. ComprehensiveEnrichmentService 门禁与分流路由
 # ----------------------------------------------------------------------
@@ -304,6 +375,17 @@ def test_multimodal_batch_importer_pdf():
     assert res["auto_committed"] >= 1
 
 
+def test_multimodal_batch_importer_corrupted_pdf_raises_value_error():
+    """损坏的 PDF 字节流必须抛出清晰的 ValueError（路由层映射为 400），而非底层异常导致 500。"""
+    mock_bridge = MagicMock(spec=CoreServiceBridge)
+    service = ComprehensiveEnrichmentService(extractor=RuleBasedClinicalExtractor(), bridge=mock_bridge)
+    importer = MultimodalBatchImporter(service=service)
+
+    corrupted_bytes = b"%PDF-1.4 this is not a real pdf body \x00\x01\x02 broken bytes"
+    with pytest.raises(ValueError, match="无效或损坏的 PDF 文件"):
+        importer.parse_and_ingest("broken.pdf", corrupted_bytes, disease_code="T2DM", patient_id=401)
+
+
 def test_multimodal_batch_importer_txt():
     txt_content = f"{CHINESE_DISCHARGE_SUMMARY}\n---\n{SPARSE_CLINICAL_NOTE}".encode("utf-8")
     mock_bridge = MagicMock(spec=CoreServiceBridge)
@@ -312,10 +394,27 @@ def test_multimodal_batch_importer_txt():
     service = ComprehensiveEnrichmentService(extractor=RuleBasedClinicalExtractor(), bridge=mock_bridge)
     importer = MultimodalBatchImporter(service=service)
 
-    res = importer.parse_and_ingest("batch.txt", txt_content, disease_code="T2DM")
+    # 指定默认 patient_id，低置信度记录分流审核时需归属到该患者
+    res = importer.parse_and_ingest("batch.txt", txt_content, disease_code="T2DM", patient_id=555)
     assert res["total_records"] == 2
     assert res["auto_committed"] == 1
     assert res["flagged_review"] == 1
+
+
+def test_multimodal_batch_importer_low_confidence_without_patient_id_records_failure():
+    """低置信度记录且无 patient_id 时，审核分流不可用，该记录按失败计数返回明确错误信息。"""
+    txt_content = SPARSE_CLINICAL_NOTE.encode("utf-8")
+    mock_bridge = MagicMock(spec=CoreServiceBridge)
+    service = ComprehensiveEnrichmentService(extractor=RuleBasedClinicalExtractor(), bridge=mock_bridge)
+    importer = MultimodalBatchImporter(service=service)
+
+    res = importer.parse_and_ingest("sparse.txt", txt_content, disease_code="T2DM", patient_id=None)
+    assert res["total_records"] == 1
+    assert res["failed_records"] == 1
+    assert res["auto_committed"] == 0
+    assert res["flagged_review"] == 0
+    assert res["items"][0]["route"] == "FAILED"
+    assert "patient_id" in res["items"][0]["error"]
 
 
 def test_multimodal_batch_importer_unsupported_format_raises():

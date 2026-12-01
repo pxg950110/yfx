@@ -132,13 +132,22 @@ class MultimodalBatchImporter:
                 records_to_process.append({"raw_text": raw_text, "patient_id": pid})
 
         elif ext == ".pdf":
-            doc = fitz.open(stream=data, filetype="pdf")
-            pages_text: list[str] = []
-            for page in doc:
-                txt = page.get_text()
-                if txt and txt.strip():
-                    pages_text.append(txt.strip())
-            doc.close()
+            try:
+                doc = fitz.open(stream=data, filetype="pdf")
+            except Exception as exc:
+                logger.warning("PDF 解析打开失败 (%s): %s", filename, exc)
+                raise ValueError("无效或损坏的 PDF 文件") from exc
+            try:
+                pages_text: list[str] = []
+                for page in doc:
+                    txt = page.get_text()
+                    if txt and txt.strip():
+                        pages_text.append(txt.strip())
+            except Exception as exc:
+                logger.warning("PDF 内容解析失败 (%s): %s", filename, exc)
+                raise ValueError("无效或损坏的 PDF 文件") from exc
+            finally:
+                doc.close()
             full_text = "\n\n".join(pages_text)
             records_to_process.append({"raw_text": full_text, "patient_id": patient_id})
 

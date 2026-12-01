@@ -51,7 +51,7 @@ public class FhirR4ClinicalExtractor implements ClinicalSourceExtractor {
         String watermark = connector.getWatermarkValue();
 
         LocalDateTime t1 = LocalDateTime.of(2026, 11, 24, 15, 0, 0);
-        boolean include = (watermark == null || watermark.isBlank() || watermark.compareTo(t1.toString()) < 0);
+        boolean include = WatermarkTimes.isBeforeThreshold(watermark, t1);
 
         if (include) {
             CommitClinicalBundleRequest b1 = new CommitClinicalBundleRequest(

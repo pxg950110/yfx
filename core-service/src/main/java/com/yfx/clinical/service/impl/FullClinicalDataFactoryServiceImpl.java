@@ -18,7 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.UUID;
 
@@ -65,7 +68,7 @@ public class FullClinicalDataFactoryServiceImpl implements FullClinicalDataFacto
             throw new IllegalArgumentException("仿真历史天数跨度必须在 1 到 365 之间: " + days);
         }
 
-        String[] diseaseCohort = new String[]{"T2DM", "HTN", "CKD", "COMORBID"};
+        String[] diseaseCohort = buildDiseaseCohort(request != null ? request.diseaseMix() : null, patientCount);
         Random rng = new Random(42);
         LocalDateTime baseTime = LocalDateTime.now();
 
@@ -207,6 +210,120 @@ public class FullClinicalDataFactoryServiceImpl implements FullClinicalDataFacto
                 batchNo,
                 avgQualityScore
         );
+    }
+
+    /**
+     * 根据病种混合配置构建本次生成队列的病种序列。
+     * 支持 Map（病种编码 -> 数量/权重）或 "T2DM:0.4,HTN:0.4,CKD:0.2" 字符串格式，按权重加权分配各病种名额；
+     * 配置缺失或非法时回退为 T2DM/HTN/CKD/COMORBID 均衡轮转。
+     *
+     * @param diseaseMix 病种混合配置（可为 null）
+     * @param patientCount 本次生成的患者总数
+     * @return 长度为 patientCount 的病种编码序列
+     */
+    private String[] buildDiseaseCohort(Object diseaseMix, int patientCount) {
+        Map<String, Double> weights = parseDiseaseMix(diseaseMix);
+        String[] cohort = new String[patientCount];
+        if (weights == null || weights.isEmpty()) {
+            String[] defaultCohort = new String[]{"T2DM", "HTN", "CKD", "COMORBID"};
+            for (int i = 0; i < patientCount; i++) {
+                cohort[i] = defaultCohort[i % defaultCohort.length];
+            }
+            return cohort;
+        }
+
+        // 加权名额分配（最大余额法），保证名额总和恒等于 patientCount
+        List<String> codes = new ArrayList<>(weights.keySet());
+        List<Double> ratios = new ArrayList<>(weights.values());
+        double totalWeight = 0.0;
+        for (Double r : ratios) {
+            totalWeight += r;
+        }
+        double[] quotas = new double[codes.size()];
+        int[] seats = new int[codes.size()];
+        double allocatedFloorSum = 0.0;
+        for (int i = 0; i < codes.size(); i++) {
+            double exact = (totalWeight > 0 ? ratios.get(i) / totalWeight : 0) * patientCount;
+            quotas[i] = exact;
+            seats[i] = (int) Math.floor(exact);
+            allocatedFloorSum += seats[i];
+        }
+        int remaining = (int) Math.round(patientCount - allocatedFloorSum);
+        while (remaining > 0) {
+            int best = 0;
+            for (int i = 1; i < quotas.length; i++) {
+                if (quotas[i] - seats[i] > quotas[best] - seats[best]) {
+                    best = i;
+                }
+            }
+            seats[best]++;
+            remaining--;
+        }
+
+        int idx = 0;
+        for (int i = 0; i < codes.size(); i++) {
+            for (int s = 0; s < seats[i] && idx < patientCount; s++) {
+                cohort[idx++] = codes.get(i);
+            }
+        }
+        // 兜底填充（权重极端或舍入误差导致名额不足时）
+        while (idx < patientCount) {
+            cohort[idx] = cohort[idx - 1];
+            idx++;
+        }
+        return cohort;
+    }
+
+    /**
+     * 解析病种混合配置为 病种编码 -> 权重 有序映射。
+     * 支持 Map 对象与逗号分隔 "T2DM:0.4,HTN:0.4" 字符串两种输入，非法配置返回 null。
+     *
+     * @param diseaseMix 病种混合配置对象
+     * @return 有序权重映射；配置缺失或非法时为 null
+     */
+    @SuppressWarnings("unchecked")
+    private Map<String, Double> parseDiseaseMix(Object diseaseMix) {
+        if (diseaseMix == null) {
+            return null;
+        }
+
+        LinkedHashMap<String, Double> result = new LinkedHashMap<>();
+        try {
+            if (diseaseMix instanceof Map<?, ?> map) {
+                for (Map.Entry<?, ?> entry : ((Map<Object, Object>) map).entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) {
+                        continue;
+                    }
+                    double weight = Double.parseDouble(String.valueOf(entry.getValue()));
+                    if (weight > 0) {
+                        result.put(String.valueOf(entry.getKey()).trim().toUpperCase(Locale.ROOT), weight);
+                    }
+                }
+            } else {
+                String text = String.valueOf(diseaseMix).trim();
+                if (text.isEmpty()) {
+                    return null;
+                }
+                for (String part : text.split("[,，;；]")) {
+                    if (part.isBlank()) {
+                        continue;
+                    }
+                    String[] kv = part.split("[:：]");
+                    if (kv.length != 2) {
+                        return null;
+                    }
+                    double weight = Double.parseDouble(kv[1].trim());
+                    if (weight > 0) {
+                        result.put(kv[0].trim().toUpperCase(Locale.ROOT), weight);
+                    } else {
+                        return null;
+                    }
+                }
+            }
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        return result.isEmpty() ? null : result;
     }
 
     private void enrollPatientToDisease(Long patientId, String disease) {

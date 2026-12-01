@@ -134,6 +134,51 @@ describe("DataCenterView & AI Data Center Suite", () => {
         totalIngested: 1250,
         createdAt: "2026-01-01T00:00:00Z",
       },
+      {
+        id: 12,
+        name: "错误状态连接器",
+        sourceType: "LIS_API",
+        endpointOrPath: "https://lis.hospital.org/api/v1/results",
+        configJson: "{}",
+        cronExpr: "0 0 * * * ?",
+        watermarkColumn: "updated_at",
+        watermarkValue: null,
+        enabled: false,
+        status: "ERROR",
+        lastSyncAt: "2026-01-10T07:00:00Z",
+        totalIngested: 5,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: 13,
+        name: "运行中连接器",
+        sourceType: "FHIR_R4",
+        endpointOrPath: "https://fhir.hospital.org/r4",
+        configJson: "{}",
+        cronExpr: "0 0 * * * ?",
+        watermarkColumn: "updated_at",
+        watermarkValue: null,
+        enabled: true,
+        status: "RUNNING",
+        lastSyncAt: null,
+        totalIngested: 0,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
+      {
+        id: 14,
+        name: "空闲连接器",
+        sourceType: "HIS_DB_VIEW",
+        endpointOrPath: "jdbc:postgresql://localhost:5432/his_view",
+        configJson: "{}",
+        cronExpr: "0 0 * * * ?",
+        watermarkColumn: "updated_at",
+        watermarkValue: null,
+        enabled: true,
+        status: "IDLE",
+        lastSyncAt: null,
+        totalIngested: 0,
+        createdAt: "2026-01-01T00:00:00Z",
+      },
     ]);
 
     const batchesSpy = vi.spyOn(clinicalApi, "listBatches").mockResolvedValue([
@@ -234,6 +279,18 @@ describe("DataCenterView & AI Data Center Suite", () => {
     expect(batchesSpy).toHaveBeenCalled();
     expect(wrapper.text()).toContain("HIS门诊视图连接器");
 
+    // Connector status tag semantic colors: ACTIVE->success, ERROR->danger, RUNNING->warning, IDLE->info
+    const statusTags = wrapper
+      .findAll('[data-testid="connectors-table"] .el-tag')
+      .filter((t) => ["ACTIVE", "ERROR", "RUNNING", "IDLE"].includes(t.text().trim()));
+    expect(statusTags.length).toBe(4);
+    const tagType = (el: ReturnType<typeof wrapper.find>) =>
+      (el.element as HTMLElement).className;
+    expect(tagType(statusTags.find((t) => t.text().trim() === "ACTIVE")!)).toContain("el-tag--success");
+    expect(tagType(statusTags.find((t) => t.text().trim() === "ERROR")!)).toContain("el-tag--danger");
+    expect(tagType(statusTags.find((t) => t.text().trim() === "RUNNING")!)).toContain("el-tag--warning");
+    expect(tagType(statusTags.find((t) => t.text().trim() === "IDLE")!)).toContain("el-tag--info");
+
     // Test connector
     const testBtn = wrapper.find('[data-testid="test-connector-10"]');
     expect(testBtn.exists()).toBe(true);
@@ -258,8 +315,30 @@ describe("DataCenterView & AI Data Center Suite", () => {
     // Create connector dialog flow
     const openCreateBtn = wrapper.find('[data-testid="btn-create-connector"]');
     expect(openCreateBtn.exists()).toBe(true);
+
+    // Dirty the form first to prove reopening resets all fields
+    (wrapper.vm as any).connectorForm.name = "残留旧值连接器";
+    (wrapper.vm as any).connectorForm.sourceType = "FHIR_R4";
+    (wrapper.vm as any).connectorForm.endpointOrPath = "https://stale.example.com/old";
+    (wrapper.vm as any).connectorForm.cronExpr = "9 9 9 9 9 ?";
+    (wrapper.vm as any).connectorForm.watermarkColumn = "stale_col";
+    (wrapper.vm as any).connectorForm.watermarkValue = "2020-01-01 00:00:00";
+    (wrapper.vm as any).connectorForm.configJson = "{\"stale\": true}";
+    (wrapper.vm as any).connectorForm.enabled = false;
+
     await openCreateBtn.trigger("click");
     await flushPromises();
+
+    // All connectorForm fields must be reset to defaults when the dialog opens
+    const formAfterOpen = (wrapper.vm as any).connectorForm;
+    expect(formAfterOpen.name).toBe("");
+    expect(formAfterOpen.sourceType).toBe("HIS_DB_VIEW");
+    expect(formAfterOpen.endpointOrPath).toBe("");
+    expect(formAfterOpen.configJson).toBe("{}");
+    expect(formAfterOpen.cronExpr).toBe("0 0 * * * ?");
+    expect(formAfterOpen.watermarkColumn).toBe("updated_at");
+    expect(formAfterOpen.watermarkValue).toBe("");
+    expect(formAfterOpen.enabled).toBe(true);
 
     (wrapper.vm as any).connectorForm.name = "LIS检验API连接器";
     (wrapper.vm as any).connectorForm.sourceType = "LIS_API";
@@ -272,6 +351,13 @@ describe("DataCenterView & AI Data Center Suite", () => {
       sourceType: "LIS_API",
       endpointOrPath: "https://lis.hospital.org/api/v1/results",
     }));
+
+    // After successful creation the form must be reset again
+    const formAfterCreate = (wrapper.vm as any).connectorForm;
+    expect(formAfterCreate.name).toBe("");
+    expect(formAfterCreate.sourceType).toBe("HIS_DB_VIEW");
+    expect(formAfterCreate.endpointOrPath).toBe("");
+    expect(formAfterCreate.enabled).toBe(true);
 
     // Multimodal batch import
     (wrapper.vm as any).uploadDiseaseCode = "T2DM";

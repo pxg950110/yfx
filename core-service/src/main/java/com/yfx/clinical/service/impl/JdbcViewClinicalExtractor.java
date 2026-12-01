@@ -163,8 +163,8 @@ public class JdbcViewClinicalExtractor implements ClinicalSourceExtractor {
             return bundles;
         }
 
-        boolean include1 = (watermark == null || watermark.isBlank() || watermark.compareTo(t1.toString()) < 0);
-        boolean include2 = (watermark == null || watermark.isBlank() || watermark.compareTo(t2.toString()) < 0);
+        boolean include1 = WatermarkTimes.isBeforeThreshold(watermark, t1);
+        boolean include2 = WatermarkTimes.isBeforeThreshold(watermark, t2);
 
         if (include1) {
             CommitClinicalBundleRequest b1 = new CommitClinicalBundleRequest(
@@ -319,7 +319,7 @@ public class JdbcViewClinicalExtractor implements ClinicalSourceExtractor {
         // 若水位线已经超越上述时间，则生成增量更新或返回空
         if (bundles.isEmpty()) {
             LocalDateTime t3 = LocalDateTime.now().minusHours(1);
-            if (watermark == null || watermark.compareTo(t3.toString()) < 0) {
+            if (WatermarkTimes.isBeforeThreshold(watermark, t3)) {
                 CommitClinicalBundleRequest b3 = new CommitClinicalBundleRequest(
                         null,
                         "P-MOCK-HIS-001",

@@ -53,7 +53,7 @@ public record ClinicalDocumentResponse(
     }
 
     /**
-     * 将病历文书实体转换为脱敏后的响应 DTO（抹除患者 ID，并将内容摘要截断至至多 300 字符）。
+     * 将病历文书实体转换为脱敏后的响应 DTO（抹除患者 ID、置空 AI 结构化特征 JSON，并将内容摘要截断至至多 300 字符）。
      *
      * @param document 文书实体
      * @return 脱敏后的文书响应 DTO
@@ -73,7 +73,7 @@ public record ClinicalDocumentResponse(
                 document.getDocType(),
                 document.getTitle(),
                 text,
-                document.getStructuredJson(),
+                null,
                 document.getAuthoredAt(),
                 document.getRawEventId()
         );

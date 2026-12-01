@@ -5,6 +5,8 @@ import com.yfx.clinical.dto.SyntheticFactoryRequest;
 import com.yfx.clinical.dto.SyntheticFactoryResponse;
 import com.yfx.clinical.entity.DataIngestionBatch;
 import com.yfx.clinical.repository.DataIngestionBatchRepository;
+import com.yfx.clinical.repository.DiseaseTemplateRepository;
+import com.yfx.clinical.repository.PatientEnrollmentRepository;
 import com.yfx.clinical.repository.PatientProfileRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +37,12 @@ class FullClinicalDataFactoryTest {
 
     @Autowired
     private PatientProfileRepository profileRepository;
+
+    @Autowired
+    private PatientEnrollmentRepository enrollmentRepository;
+
+    @Autowired
+    private DiseaseTemplateRepository diseaseTemplateRepository;
 
     @Autowired
     private DataIngestionBatchRepository batchRepository;
@@ -102,6 +110,65 @@ class FullClinicalDataFactoryTest {
         assertThat(response.documentsCreated()).isEqualTo(0);
         assertThat(response.encountersCreated()).isGreaterThanOrEqualTo(4);
         assertThat(response.metricsCreated()).isGreaterThan(0);
+    }
+
+    @Test
+    @DisplayName("generateFullCohort 支持 diseaseMix 字符串加权配置病种比例（如 T2DM:0.8,HTN:0.2）")
+    void testGenerateWithSkewedDiseaseMixString() {
+        SyntheticFactoryRequest request = new SyntheticFactoryRequest(
+                10,
+                "T2DM:0.8,HTN:0.2",
+                30,
+                Boolean.FALSE
+        );
+
+        SyntheticFactoryResponse response = dataFactoryService.generateFullCohort(request);
+        assertThat(response.patientsCreated()).isEqualTo(10);
+
+        // 统计最近 10 名仿真患者的入组病种分布
+        List<Long> patientIds = profileRepository.findAll()
+                .stream()
+                .map(p -> p.getId())
+                .toList();
+        List<Long> lastTen = patientIds.subList(patientIds.size() - 10, patientIds.size());
+
+        int t2dmCount = 0;
+        int htnCount = 0;
+        for (Long pid : lastTen) {
+            List<com.yfx.clinical.entity.PatientEnrollment> enrollments =
+                    enrollmentRepository.findByPatientId(pid);
+            for (com.yfx.clinical.entity.PatientEnrollment e : enrollments) {
+                String code = diseaseTemplateRepository.findById(e.getDiseaseId())
+                        .map(com.yfx.clinical.entity.DiseaseTemplate::getCode)
+                        .orElse("");
+                if ("T2DM".equals(code)) {
+                    t2dmCount++;
+                } else if ("HTN".equals(code)) {
+                    htnCount++;
+                }
+            }
+        }
+
+        // 0.8/0.2 加权于 10 人应为 8/2（最大余额法精确分配）
+        assertThat(t2dmCount).isEqualTo(8);
+        assertThat(htnCount).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("generateFullCohort 在 diseaseMix 缺失时回退为四病种均衡轮转")
+    void testGenerateFallbackBalancedWhenMixAbsent() {
+        SyntheticFactoryRequest request = new SyntheticFactoryRequest(4, null, 30, Boolean.FALSE);
+        SyntheticFactoryResponse response = dataFactoryService.generateFullCohort(request);
+        assertThat(response.patientsCreated()).isEqualTo(4);
+        assertThat(response.diagnosesCreated()).isGreaterThanOrEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("generateFullCohort 在 diseaseMix 非法时回退为均衡轮转且不抛异常")
+    void testGenerateFallbackBalancedWhenMixInvalid() {
+        SyntheticFactoryRequest request = new SyntheticFactoryRequest(4, "INVALID_MIX_NO_COLON", 30, Boolean.FALSE);
+        SyntheticFactoryResponse response = dataFactoryService.generateFullCohort(request);
+        assertThat(response.patientsCreated()).isEqualTo(4);
     }
 
     @Test

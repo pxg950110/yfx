@@ -31,12 +31,15 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -48,6 +51,16 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
 
     private static final Logger log = LoggerFactory.getLogger(ClinicalConnectorSyncServiceImpl.class);
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+
+    /** 待核实患者身份占位标记，写入 baselineJson 提示后续人工核实。 */
+    private static final String IDENTITY_PENDING_FLAG = "{\"identityStatus\":\"PENDING_VERIFICATION\"}";
+    private static final int BIRTH_YEAR_MIN = 1930;
+    private static final int BIRTH_YEAR_SPAN = 76;
+    private static final int HASH_PREFIX_LENGTH = 8;
+    private static final int HASH_SUFFIX_OFFSET = 4;
+    private static final long HASH_MODULUS = 0x100000000L;
+    private static final int HASH_BUCKET_COUNT = 4;
+    private static final String[] GENDER_BUCKETS = new String[]{"M", "F", "M", "F"};
 
     private final DataSourceConnectorRepository connectorRepository;
     private final DataIngestionBatchRepository batchRepository;
@@ -194,15 +207,21 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
         int autoCommittedCount = 0;
         int failedCount = 0;
         String latestWatermark = connector.getWatermarkValue();
+        List<Long> touchedPatientIds = new ArrayList<>();
 
         for (CommitClinicalBundleRequest bundle : bundles) {
             try {
                 // 事务隔离：每条临床数据包在独立 REQUIRES_NEW 事务边界中执行，单条失败不影响批次台账与其他数据包
-                String watermarkCandidate = requiresNewTx.execute(status -> processAndCommitSingleBundle(bundle, connector, batchNo));
+                String watermarkCandidate = requiresNewTx.execute(status ->
+                        processAndCommitSingleBundle(bundle, connector, batchNo, touchedPatientIds));
                 autoCommittedCount++;
 
-                if (watermarkCandidate != null && (latestWatermark == null || watermarkCandidate.compareTo(latestWatermark) > 0)) {
-                    latestWatermark = watermarkCandidate;
+                if (watermarkCandidate != null) {
+                    LocalDateTime candidate = WatermarkTimes.parse(watermarkCandidate);
+                    LocalDateTime currentLatest = latestWatermark != null ? WatermarkTimes.parse(latestWatermark) : null;
+                    if (currentLatest == null || candidate.isAfter(currentLatest)) {
+                        latestWatermark = WatermarkTimes.format(candidate);
+                    }
                 }
             } catch (Exception e) {
                 log.error("同步处理单条临床数据包异常失败: {}", e.getMessage(), e);
@@ -210,26 +229,31 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
             }
         }
 
+        // 计算本次批次实际触及患者的真实平均数据质量评分（非成功率伪装）
+        double batchQualityScore = computeBatchMeanQuality(touchedPatientIds);
+
         // 完成接入治理批次台账
         batch.setTotalRecords(bundles.size());
         batch.setAutoCommitted(autoCommittedCount);
         batch.setFailedRecords(failedCount);
         if (failedCount == 0) {
             batch.setStatus(DataIngestionBatch.STATUS_COMPLETED);
-            batch.setQualityScore(autoCommittedCount > 0 ? 100.0 : 0.0);
         } else if (autoCommittedCount > 0) {
             batch.setStatus(DataIngestionBatch.STATUS_PARTIAL);
-            batch.setQualityScore(100.0);
         } else {
             batch.setStatus(DataIngestionBatch.STATUS_FAILED);
-            batch.setQualityScore(0.0);
         }
+        batch.setQualityScore(batchQualityScore);
         batch.setFinishedAt(LocalDateTime.now());
         DataIngestionBatch savedBatch = batchRepository.save(batch);
 
-        // 推进连接器状态与水位线
-        if (latestWatermark != null && (connector.getWatermarkValue() == null || latestWatermark.compareTo(connector.getWatermarkValue()) > 0)) {
-            connector.setWatermarkValue(latestWatermark);
+        // 推进连接器状态与水位线（统一以 ISO LocalDateTime 精确比较，避免 JDBC 空格时间戳字典序误判）
+        if (latestWatermark != null) {
+            LocalDateTime latest = WatermarkTimes.parse(latestWatermark);
+            LocalDateTime current = WatermarkTimes.parse(connector.getWatermarkValue());
+            if (current == null || latest.isAfter(current)) {
+                connector.setWatermarkValue(WatermarkTimes.format(latest));
+            }
         }
         connector.setLastSyncAt(LocalDateTime.now());
         connector.setTotalIngested((connector.getTotalIngested() != null ? connector.getTotalIngested() : 0L) + autoCommittedCount);
@@ -240,7 +264,8 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
         return DataIngestionBatchResponse.from(savedBatch);
     }
 
-    private String processAndCommitSingleBundle(CommitClinicalBundleRequest bundle, DataSourceConnector connector, String batchNo) {
+    private String processAndCommitSingleBundle(CommitClinicalBundleRequest bundle, DataSourceConnector connector,
+                                                String batchNo, List<Long> touchedPatientIds) {
         // 1. 确保患者基线档案存在
         PatientProfile patient = null;
         if (bundle.patientId() != null) {
@@ -251,15 +276,9 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
         }
         if (patient == null) {
             String pseudoId = bundle.patientPseudoId() != null ? bundle.patientPseudoId() : "P-CONN-" + System.currentTimeMillis();
-            patient = enrollmentService.createPatient(
-                    pseudoId,
-                    "同步接入患者-" + pseudoId,
-                    "M",
-                    LocalDate.of(1975, 5, 20),
-                    "138****0001",
-                    "{}"
-            );
+            patient = createDeterministicPlaceholderPatient(pseudoId);
         }
+        touchedPatientIds.add(patient.getId());
 
         // 2. 幂等持久化 raw_clinical_event（基于 sourceSystem + externalEventId）
         String sourceSystem = connector.getSourceType();
@@ -310,6 +329,78 @@ public class ClinicalConnectorSyncServiceImpl implements ClinicalConnectorSyncSe
             return bundle.encounter().visitAt();
         }
         return null;
+    }
+
+    /**
+     * 创建基于 pseudoId 稳定哈希的确定性占位患者档案。
+     * 性别、出生年份与脱敏手机尾号均由哈希桶选择，保证不同 pseudoId 产生互不碰撞的占位人口学信息，
+     * 并在 baselineJson 中标记 identityStatus=PENDING_VERIFICATION 提示后续人工身份核实。
+     *
+     * @param pseudoId 脱敏患者虚拟标识
+     * @return 新建的占位患者档案实体
+     */
+    private PatientProfile createDeterministicPlaceholderPatient(String pseudoId) {
+        long hash = stableHash(pseudoId);
+        String gender = GENDER_BUCKETS[(int) (Math.abs(hash) % HASH_BUCKET_COUNT)];
+        int birthYear = BIRTH_YEAR_MIN + (int) (Math.abs(hash / HASH_BUCKET_COUNT) % BIRTH_YEAR_SPAN);
+        int birthMonth = 1 + (int) (Math.abs(hash / 7) % 12);
+        int birthDay = 1 + (int) (Math.abs(hash / 13) % 28);
+        String hashSuffix = String.format("%08X", Math.abs(hash) % HASH_MODULUS);
+        String phoneMasked = "1" + (3 + (int) (Math.abs(hash / 3) % 6)) + "****" + hashSuffix.substring(HASH_SUFFIX_OFFSET);
+        String displayName = "待核实患者-" + hashSuffix;
+
+        return enrollmentService.createPatient(
+                pseudoId,
+                displayName,
+                gender,
+                LocalDate.of(birthYear, birthMonth, birthDay),
+                phoneMasked,
+                IDENTITY_PENDING_FLAG
+        );
+    }
+
+    /**
+     * 计算稳定的非加密 FNV-1a 32 位哈希值。
+     *
+     * @param value 原始字符串
+     * @return 32 位哈希值
+     */
+    private static long stableHash(String value) {
+        if (value == null) {
+            return 0L;
+        }
+        long hash = 0x811C9DC5L;
+        for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
+            hash ^= (b & 0xFFL);
+            hash *= 0x01000193L;
+            hash &= 0xFFFFFFFFL;
+        }
+        return hash;
+    }
+
+    /**
+     * 计算本次批次触及患者的真实平均数据质量评分。
+     * 通过数据中心 computePatientQuality 逐患者计算后取均值，无触及患者时回退为 0.0。
+     *
+     * @param touchedPatientIds 批次处理触及的患者主键集合
+     * @return 平均质量评分
+     */
+    private double computeBatchMeanQuality(List<Long> touchedPatientIds) {
+        if (touchedPatientIds == null || touchedPatientIds.isEmpty()) {
+            return 0.0;
+        }
+        Set<Long> distinctIds = new HashSet<>(touchedPatientIds);
+        double scoreSum = 0.0;
+        int counted = 0;
+        for (Long pid : distinctIds) {
+            try {
+                scoreSum += dataCenterService.computePatientQuality(pid).score();
+                counted++;
+            } catch (Exception e) {
+                log.warn("计算患者数据质量评分失败，已跳过该患者: patientId={}, reason={}", pid, e.getMessage());
+            }
+        }
+        return counted == 0 ? 0.0 : Math.round((scoreSum / counted) * 10.0) / 10.0;
     }
 
     @Override

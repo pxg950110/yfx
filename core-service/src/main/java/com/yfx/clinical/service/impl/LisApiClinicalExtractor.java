@@ -54,8 +54,8 @@ public class LisApiClinicalExtractor implements ClinicalSourceExtractor {
         LocalDateTime t1 = LocalDateTime.of(2026, 11, 26, 8, 30, 0);
         LocalDateTime t2 = LocalDateTime.of(2026, 11, 27, 10, 0, 0);
 
-        boolean include1 = (watermark == null || watermark.isBlank() || watermark.compareTo(t1.toString()) < 0);
-        boolean include2 = (watermark == null || watermark.isBlank() || watermark.compareTo(t2.toString()) < 0);
+        boolean include1 = WatermarkTimes.isBeforeThreshold(watermark, t1);
+        boolean include2 = WatermarkTimes.isBeforeThreshold(watermark, t2);
 
         if (include1) {
             CommitClinicalBundleRequest b1 = new CommitClinicalBundleRequest(

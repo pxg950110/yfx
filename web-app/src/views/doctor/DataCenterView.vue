@@ -82,6 +82,42 @@ const connectorForm = reactive<CreateConnectorRequest>({
   enabled: true,
 });
 
+/**
+ * 将连接器创建表单全部字段重置为默认值。
+ */
+function resetConnectorForm(): void {
+  connectorForm.name = "";
+  connectorForm.sourceType = "HIS_DB_VIEW";
+  connectorForm.endpointOrPath = "";
+  connectorForm.configJson = "{}";
+  connectorForm.cronExpr = "0 0 * * * ?";
+  connectorForm.watermarkColumn = "updated_at";
+  connectorForm.watermarkValue = "";
+  connectorForm.enabled = true;
+}
+
+/**
+ * 连接器运行状态映射至 Element Plus 标签语义色（IDLE->info / RUNNING->warning / ERROR->danger / ACTIVE->success）。
+ */
+const CONNECTOR_STATUS_TAG_TYPES: Record<string, "info" | "warning" | "danger" | "success" | "primary"> = {
+  IDLE: "info",
+  RUNNING: "warning",
+  ERROR: "danger",
+  ACTIVE: "success",
+};
+
+function connectorStatusTagType(status: string): "info" | "warning" | "danger" | "success" | "primary" {
+  return CONNECTOR_STATUS_TAG_TYPES[status] ?? "info";
+}
+
+/**
+ * 打开新建连接器弹窗并重置表单。
+ */
+function openCreateConnectorDialog(): void {
+  resetConnectorForm();
+  showCreateConnectorDialog.value = true;
+}
+
 // Multimodal upload state
 const uploadDiseaseCode = ref("T2DM");
 const uploadPatientId = ref<number | "">("");
@@ -196,6 +232,7 @@ async function handleCreateConnector() {
     const res = await clinicalApi.createConnector({ ...connectorForm });
     connectors.value.push(res);
     showCreateConnectorDialog.value = false;
+    resetConnectorForm();
     ElMessage.success(`连接器 [${res.name}] 创建成功`);
   } catch (err: any) {
     ElMessage.error("创建连接器失败: " + (err.message || "未知错误"));
@@ -507,7 +544,7 @@ onMounted(() => {
                 size="small"
                 :icon="Plus"
                 data-testid="btn-create-connector"
-                @click="showCreateConnectorDialog = true"
+                @click="openCreateConnectorDialog"
               >
                 新建连接器
               </el-button>
@@ -539,7 +576,7 @@ onMounted(() => {
             <el-table-column prop="totalIngested" label="累计抽取" width="90" />
             <el-table-column prop="status" label="状态" width="90">
               <template #default="{ row }">
-                <el-tag size="small" :type="row.status === 'ACTIVE' ? 'success' : 'info'">
+                <el-tag size="small" :type="connectorStatusTagType(row.status)">
                   {{ row.status }}
                 </el-tag>
               </template>

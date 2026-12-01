@@ -5,10 +5,13 @@ import com.yfx.clinical.dto.DataIngestionBatchResponse;
 import com.yfx.clinical.dto.DataSourceConnectorResponse;
 import com.yfx.clinical.entity.DataIngestionBatch;
 import com.yfx.clinical.entity.DataSourceConnector;
+import com.yfx.clinical.entity.PatientProfile;
 import com.yfx.clinical.entity.RawClinicalEvent;
 import com.yfx.clinical.repository.DataIngestionBatchRepository;
 import com.yfx.clinical.repository.DataSourceConnectorRepository;
+import com.yfx.clinical.repository.PatientProfileRepository;
 import com.yfx.clinical.repository.RawClinicalEventRepository;
+import com.yfx.clinical.service.impl.SqlSafetyValidator;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -41,6 +44,9 @@ class ClinicalConnectorSyncServiceTest {
 
     @Autowired
     private RawClinicalEventRepository rawEventRepository;
+
+    @Autowired
+    private PatientProfileRepository profileRepository;
 
     @Test
     @DisplayName("HIS_DB_VIEW 连接器严格校验只读 SQL，拒绝非 SELECT 语句")
@@ -250,6 +256,11 @@ class ClinicalConnectorSyncServiceTest {
         DataSourceConnector updatedConn = connectorRepository.findById(conn.id()).orElseThrow();
         assertThat(updatedConn.getStatus()).isEqualTo(DataSourceConnector.STATUS_IDLE);
         assertThat(updatedConn.getTotalIngested()).isEqualTo(1L);
+
+        // qualityScore 必须为触及患者的真实平均质量评分：
+        // 成功包仅含就诊+诊断+用药+基线（缺报告与指标），实际均分为 70.0，
+        // 而非曾经的 100.0 * 成功率 (1/2 = 50.0) 伪语义
+        assertThat(batch.qualityScore()).isEqualTo(70.0);
     }
 
     @Test
@@ -272,5 +283,122 @@ class ClinicalConnectorSyncServiceTest {
         DataSourceConnector updatedConn = connectorRepository.findById(conn.id()).orElseThrow();
         assertThat(updatedConn.getStatus()).isEqualTo(DataSourceConnector.STATUS_ERROR);
         assertThat(updatedConn.getTotalIngested()).isEqualTo(0L);
+    }
+
+    @Test
+    @DisplayName("SqlSafetyValidator：字符串字面量中的 DML 关键字不误报，PostgreSQL 滥用函数与多语句仍被拒绝")
+    void testSqlSafetyValidatorLiteralsAndPostgresAbuseFunctions() {
+        // 1. 字面量中的 'DROP TABLE x' 属于业务文本，合法 SELECT 必须被接受
+        org.assertj.core.api.Assertions.assertThatCode(() ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT * FROM v_patient WHERE note = 'DROP TABLE x'")
+        ).doesNotThrowAnyException();
+
+        // 2. pg_sleep 必须被拒绝
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT pg_sleep(10)"));
+
+        // 3. dblink_exec 必须被拒绝
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT dblink_exec('host','DROP TABLE t')"));
+
+        // 4. 多语句注入仍必须被拒绝
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT 1; DROP TABLE t"));
+
+        // 5. 其余 PostgreSQL 滥用函数必须被拒绝
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT pg_read_file('/etc/passwd')"));
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT lo_export()"));
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT pg_ls_dir('/')"));
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT pg_terminate_backend(123)"));
+
+        // 6. 注释剥离后仍保留块注释定界符视为注释篡改，必须被拒绝
+        assertThrows(IllegalArgumentException.class, () ->
+                SqlSafetyValidator.validateReadOnlySql("SELECT /* DROP TABLE t */ * FROM v_patient"));
+
+        // 7. 通过连接器创建入口同样拒绝 PostgreSQL 滥用函数
+        CreateConnectorRequest pgSleepReq = new CreateConnectorRequest(
+                "TEST-HIS-PGSLEEP",
+                DataSourceConnector.TYPE_HIS_DB_VIEW,
+                "jdbc:postgresql://localhost:5432/his_db",
+                "{\"sql\": \"SELECT pg_sleep(10)\"}",
+                "0 */30 * * * *",
+                "updated_at",
+                null,
+                Boolean.TRUE
+        );
+        assertThrows(IllegalArgumentException.class, () -> connectorSyncService.createConnector(pgSleepReq));
+    }
+
+    @Test
+    @DisplayName("自动建档占位患者人口学信息基于 pseudoId 确定性派生，不同 pseudoId 互不碰撞且标记待核实身份")
+    void testPlaceholderPatientDeterministicDistinctDemographics() {
+        CreateConnectorRequest req = new CreateConnectorRequest(
+                "TEST-PLACEHOLDER-CONN",
+                DataSourceConnector.TYPE_HIS_DB_VIEW,
+                "mock://his-view"
+        );
+        DataSourceConnectorResponse conn = connectorSyncService.createConnector(req);
+        connectorSyncService.syncConnector(conn.id());
+
+        PatientProfile p001 = profileRepository.findByPatientNo("P-MOCK-HIS-001").orElseThrow();
+        PatientProfile p002 = profileRepository.findByPatientNo("P-MOCK-HIS-002").orElseThrow();
+
+        // 名称为待核实占位格式
+        assertThat(p001.getName()).startsWith("待核实患者-");
+        assertThat(p002.getName()).startsWith("待核实患者-");
+
+        // baselineJson 标记身份待核实
+        assertThat(p001.getBaselineJson()).contains("PENDING_VERIFICATION");
+        assertThat(p002.getBaselineJson()).contains("PENDING_VERIFICATION");
+
+        // 不同 pseudoId 必须派生出互不相同的占位人口学信息（确定性哈希不碰撞）
+        boolean demographicsDiffer =
+                !p001.getGender().equals(p002.getGender())
+                        || !p001.getBirthDate().equals(p002.getBirthDate())
+                        || !p001.getPhoneMasked().equals(p002.getPhoneMasked());
+        assertThat(demographicsDiffer).as(
+                "两个不同 pseudoId 的占位患者 demographics 不应完全相同: g1=%s/g2=%s, b1=%s/b2=%s, ph1=%s/ph2=%s",
+                p001.getGender(), p002.getGender(),
+                p001.getBirthDate(), p002.getBirthDate(),
+                p001.getPhoneMasked(), p002.getPhoneMasked()).isTrue();
+    }
+
+    @Test
+    @DisplayName("批次 qualityScore 记录触及患者的真实平均数据质量评分而非成功率，且兼容 JDBC 空格水位线推进")
+    void testBatchQualityScoreUsesMeanPatientQuality() {
+        CreateConnectorRequest req = new CreateConnectorRequest(
+                "TEST-QUALITY-CONN",
+                DataSourceConnector.TYPE_HIS_DB_VIEW,
+                "mock://his-view"
+        );
+        DataSourceConnectorResponse conn = connectorSyncService.createConnector(req);
+
+        DataIngestionBatchResponse batch = connectorSyncService.syncConnector(conn.id());
+        assertThat(batch).isNotNull();
+        assertThat(batch.status()).isEqualTo(DataIngestionBatch.STATUS_COMPLETED);
+        assertThat(batch.autoCommitted()).isGreaterThan(0);
+
+        // mock 数据包包含完整六域临床数据，触及患者真实平均质量评分应为满分 100（而非成功率伪装值）
+        assertThat(batch.qualityScore()).isEqualTo(100.0);
+
+        // 验证水位线以 ISO 格式（T 分隔）回写
+        DataSourceConnector updatedConn = connectorRepository.findById(conn.id()).orElseThrow();
+        assertThat(updatedConn.getWatermarkValue()).contains("T");
+
+        // 以 JDBC 风格空格时间戳作为存量水位线，验证能被正确解析并推进
+        updatedConn.setWatermarkValue("2026-11-20 09:30:00.0");
+        connectorRepository.save(updatedConn);
+
+        DataIngestionBatchResponse batch2 = connectorSyncService.syncConnector(conn.id());
+        assertThat(batch2).isNotNull();
+
+        DataSourceConnector advancedConn = connectorRepository.findById(conn.id()).orElseThrow();
+        assertThat(advancedConn.getWatermarkValue()).isNotNull();
+        java.time.LocalDateTime advanced = java.time.LocalDateTime.parse(advancedConn.getWatermarkValue());
+        assertThat(advanced).isAfter(java.time.LocalDateTime.parse("2026-11-20T09:30:00"));
     }
 }
