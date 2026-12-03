@@ -375,8 +375,11 @@ describe("PatientHomeView & PatientLayout", () => {
     expect(recordSpy.mock.calls[0][0].value).toBe(24);
   });
 
-  it("renders PatientLayout with mobile navigation", () => {
+  it("renders PatientLayout with responsive navigation, patient identity, and logout", async () => {
     const router = createAppRouter(createMemoryHistory());
+    await router.push("/patient/home");
+    await router.isReady();
+
     const wrapper = mount(PatientLayout, {
       global: {
         plugins: [router],
@@ -390,5 +393,11 @@ describe("PatientHomeView & PatientLayout", () => {
     expect(wrapper.find(".patient-layout").exists()).toBe(true);
     expect(wrapper.find('[data-testid="nav-home"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="nav-chat"]').exists()).toBe(true);
+    expect(wrapper.text()).toContain("王患者");
+
+    const logoutBtn = wrapper.find('[data-testid="logout-btn"]');
+    expect(logoutBtn.exists()).toBe(true);
+    await logoutBtn.trigger("click");
+    expect(useAuthStore().isAuthenticated).toBe(false);
   });
 });

@@ -273,7 +273,7 @@ function navigateToChat() {
     </div>
 
     <!-- 医生下发干预方案区 -->
-    <div class="section-card">
+    <div class="section-card interventions-section">
       <div class="section-header">
         <div class="section-title-wrap">
           <el-icon class="section-icon color-primary"><DocumentChecked /></el-icon>
@@ -416,29 +416,54 @@ function navigateToChat() {
 
 <style scoped>
 .patient-home-view {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 480px;
-  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
   width: 100%;
   box-sizing: border-box;
   padding-bottom: 24px;
 }
 
 .welcome-card {
-  background: linear-gradient(135deg, #ecf5ff 0%, #ffffff 100%);
-  border: 1px solid #d9ecff;
+  grid-column: 1 / -1;
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 55%, #ffffff 100%);
+  border: 1px solid #d1fae5;
   border-radius: var(--radius-md, 12px);
-  padding: 16px;
-  box-shadow: 0 2px 8px rgba(64, 158, 255, 0.08);
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(260px, 1fr);
+  gap: 16px;
+  align-items: center;
 }
 
 .welcome-header {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 12px;
+  gap: 12px;
+  margin-bottom: 0;
+}
+
+.interventions-section {
+  grid-row: span 2;
+}
+
+@media (max-width: 767px) {
+  .patient-home-view {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .welcome-card {
+    grid-template-columns: 1fr;
+    padding: 16px;
+  }
+
+  .interventions-section {
+    grid-row: auto;
+  }
 }
 
 .welcome-title {

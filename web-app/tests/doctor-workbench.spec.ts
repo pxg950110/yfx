@@ -744,5 +744,37 @@ describe("Doctor Workbench Suite", () => {
       await logoutBtn.trigger("click");
       expect(useAuthStore().isAuthenticated).toBe(false);
     });
+
+    it("supports collapsible left sidebar, right assistant panel toggle, and nested breadcrumbs", async () => {
+      window.localStorage?.clear();
+      const router = createAppRouter(createMemoryHistory());
+      await router.push("/doctor/patients/1");
+      await router.isReady();
+
+      const wrapper = mount(DoctorLayout, {
+        global: {
+          plugins: [router],
+          stubs: {
+            RouterView: {
+              template: '<div id="child-view">Patient 360 Content</div>',
+            },
+          },
+        },
+      });
+
+      expect(wrapper.text()).toContain("患者 360° 全景档案");
+      expect(wrapper.find(".crumb-link").text()).toContain("患者队列与审核");
+
+      const collapseBtn = wrapper.find('[data-testid="sidebar-collapse-btn"]');
+      expect(collapseBtn.exists()).toBe(true);
+      await collapseBtn.trigger("click");
+      expect(wrapper.find(".doctor-layout").classes()).toContain("sidebar-collapsed");
+
+      const toggleRightBtn = wrapper.find('[data-testid="toggle-right-panel"]');
+      expect(toggleRightBtn.exists()).toBe(true);
+      await toggleRightBtn.trigger("click");
+      expect(wrapper.find(".doctor-layout").classes()).toContain("right-panel-open");
+      expect(wrapper.text()).toContain("患者 360° 直达");
+    });
   });
 });

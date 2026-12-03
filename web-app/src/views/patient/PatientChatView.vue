@@ -432,10 +432,27 @@ function handleCancelMetric() {
   display: flex;
   flex-direction: column;
   height: 100%;
-  max-width: 480px;
+  min-height: calc(100vh - 180px);
+  max-width: 840px;
   margin: 0 auto;
   width: 100%;
   box-sizing: border-box;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e2e8f0);
+  border-radius: var(--radius-lg, 16px);
+  padding: 16px 20px 12px;
+  box-shadow: var(--shadow-sm);
+}
+
+@media (max-width: 767px) {
+  .patient-chat-view {
+    min-height: calc(100vh - 140px);
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+    box-shadow: none;
+  }
 }
 
 .emergency-banner {
